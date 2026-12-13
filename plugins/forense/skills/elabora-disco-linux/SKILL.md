@@ -32,16 +32,25 @@ uv run S/elabora.py --caso CASO --immagine DISCO.raw --fuso Europe/Rome [--parti
 
 ## File system non ext (XFS, Btrfs, LVM, LUKS, cifrati)
 
-The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). Per gli altri, in questa versione, **convertire prima** in un raw del file system leggibile, in sola lettura, e poi elaborare quel raw.
+The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). QCOW2, LUKS, LVM2 e BitLocker li prepara da solo `prepara-immagine.py` con le librerie libyal in Python (dipendenze PEP 723 installate da `uv`: `libqcow-python`, `libluksde-python`, `libvslvm-python`, `libbde-python`; ruote precompilate, nessun compilatore, nessun programma esterno, nessun FUSE, nessun root, anche su macOS): legge l'immagine in sola lettura e scrive il raw del volume convertito o decifrato, poi si elabora quel raw. Per XFS e Btrfs, e per VDI, serve ancora uno strumento esterno.
 
-`crea-caso` riconosce dalla firma i formati da preparare (QCOW2, VDI, LUKS, BitLocker, LVM2), anche senza estensione: per esempio lo snapshot di un server cloud è spesso un QCOW2 chiamato `…-snapshot`, che TSK leggerebbe come "raw" **senza dare errori** (nessuna partizione, nessun file system). Se lo è l'intera immagine si ferma e dice come prepararla; se lo è una partizione la elenca con la nota `[FORMATO: da preparare]` e un avviso, e non la sceglie mai come principale (se è il volume più grande, per esempio un C: cifrato accanto a un ripristino in chiaro, non sceglie nessuna principale: decidi tu).
+`crea-caso` riconosce dalla firma i formati da preparare (QCOW2, VDI, LUKS, BitLocker, LVM2), anche senza estensione: per esempio lo snapshot di un server cloud è spesso un QCOW2 chiamato `…-snapshot`, che TSK leggerebbe come "raw" **senza dare errori** (nessuna partizione, nessun file system). Se lo è l'intera immagine si ferma e stampa il comando esatto di `prepara-immagine.py`; se lo è una partizione la elenca con la nota `[FORMATO: da preparare]` e un avviso col comando (già con `--settore`/`--n-settori` da `mmls`), e non la sceglie mai come principale (se è il volume più grande, per esempio un C: cifrato accanto a un ripristino in chiaro, non sceglie nessuna principale: decidi tu).
 
-- **LVM**: attivare i volumi in sola lettura e acquisire il volume logico (`losetup -r`, `vgchange -an`/monte in ro, `dd`/`qemu-img`); poi elaborare il raw del volume.
-- **LUKS**: aprire in sola lettura con la passphrase/chiave fornita (`cryptsetup open --readonly`) e acquisire in un raw il dispositivo mappato.
-- **XFS, Btrfs**: montare in sola lettura (`mount -o ro,norecovery`) e acquisire, oppure usare strumenti dedicati al file system; TSK non li enumera.
-- **QCOW2/VDI**: convertire in raw con `qemu-img convert -O raw` (non fidarsi di convertitori che falliscono in silenzio sui QCOW2 compressi) e controllare con `qemu-img compare` che il raw sia identico. VMDK, VHD e VHDX invece si leggono direttamente.
+```
+uv run S/prepara-immagine.py --immagine IMG --uscita RAW [--settore N --n-settori M] [opzioni del formato]
+uv run S/crea-caso.py --caso CASO --immagine RAW        # poi elabora.py
+```
 
-Dichiarare sempre nel report la conversione fatta e verificare l'hash prima e dopo. Il supporto nativo a questi formati è un'estensione futura.
+- **QCOW2**: nessuna opzione (`--formato` si ricava dalla firma). Si converte il file intero in un raw con la sua tabella delle partizioni. Un QCOW2 con file di base (snapshot incrementale) si rifiuta con un messaggio: consolidare prima la catena. Il raw intermedio non si può evitare: i comandi TSK (`mmls`, `fls`, `icat`) vogliono un file, e un QCOW2 ha cluster allocati a richiesta e non byte contigui.
+- **LUKS** (LUKS1 e LUKS2 con le librerie): `--file-password FILE` con la passphrase; scrive il raw del volume decifrato. Passphrase errata e intestazione troncata danno lo stesso errore della libreria: lo script lo dice nel messaggio, senza mai uscire con un raw parziale.
+- **LVM2**: un volume logico per volta con `--volume-logico NOME`; senza il nome, se i volumi sono più d'uno, li elenca e si ferma. Supporta un solo volume fisico (un gruppo che si estende su più dischi non è gestito: limite noto, non provato).
+- **BitLocker**: vedi la skill `elabora-disco-windows` (`--file-password`, `--chiave-ripristino`).
+- **La password non va mai sulla riga di comando**: `--file-password FILE` (permessi 600), `--password-stdin` o `--var-password NOME`; non è mai stampata né salvata.
+- **VDI**: nessuna libreria libyal adatta; ripiega su `qemu-img convert -f vdi -O raw` cercato nel PATH (`brew install qemu` / `apt install qemu-utils`), con errore chiaro se manca.
+- **XFS, Btrfs**: montare in sola lettura (`mount -o ro,norecovery`) e acquisire, oppure usare strumenti dedicati al file system; TSK non li enumera. VMDK, VHD e VHDX si leggono direttamente.
+- Lo script scrive in `USCITA.part` e rinomina alla fine, non sovrascrive nulla, calcola SHA-256 di sorgente e raw e li stampa in un JSON da riportare nel registro delle attività; l'uscita va fuori dalla cartella delle evidenze.
+
+Dichiarare sempre nel report la conversione fatta (con gli SHA-256 del JSON) e verificare l'hash dell'immagine originale prima e dopo.
 
 Un raw ricavato così è un disco con la sua tabella delle partizioni (conversione di un QCOW2) oppure un **file system nudo** (volume decifrato o logico): in entrambi i casi `crea-caso` sceglie da solo la partizione principale secondo la regola sopra.
 
@@ -67,7 +76,7 @@ Su Linux i collegamenti simbolici sono ovunque (`etc/localtime`, `resolv.conf`, 
 
 ## Limiti noti (da dichiarare nel report)
 
-- Solo ext2/3/4 (TSK); XFS/Btrfs/LVM/LUKS/cifrati vanno convertiti prima (QCOW2, VDI, LUKS, BitLocker e LVM2 vengono riconosciuti e segnalati; XFS e Btrfs no: risultano partizioni senza file system).
+- Solo ext2/3/4 (TSK); XFS/Btrfs vanno convertiti prima (non vengono riconosciuti: risultano partizioni senza file system); QCOW2, LUKS, BitLocker e LVM2 si preparano con `prepara-immagine.py` (VDI con `qemu-img`).
 - `pacchetti-linux`: solo Debian/Ubuntu (dpkg/apt); RPM/dnf non ancora gestiti; rotazioni `.gz` dei log non lette.
 - `journal-systemd`: i payload compressi con ZSTD non vengono decodificati (di norma solo i messaggi lunghi); i sigilli FSS non sono verificati.
 - `accessi-linux`: `faillog`/`tallylog` e i contatori di pam non gestiti.

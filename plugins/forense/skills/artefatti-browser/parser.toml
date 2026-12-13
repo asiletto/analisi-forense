@@ -81,3 +81,35 @@ tipi = [
   "Edge/Internet Explorer 10-11 Content",
 ]
 
+
+# Firefox e derivati Gecko (Tor Browser). places/cookies/formhistory/favicons sono SQLite (ammessi all'estrazione);
+# logins.json e le sessioni (sessionstore.js, sessionstore-backups/*.jsonlz4) sono JSON/mozlz4: letti solo se
+# l'estrazione li porta in estratti/ (gli accessi sono cifrati e non vengono mai letti: solo sito, date, conteggio).
+[[parser]]
+nome = "firefox"
+script = "scripts/firefox.py"
+descrizione = "Profili Firefox/Gecko (Windows, Linux, Tor Browser): cronologia, visite, segnalibri, download, cookie (senza valore), moduli, icone, accessi salvati (senza credenziali), sessioni"
+ingresso = [
+  "Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/{logins,logins-backup}.json",
+  "Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/sessionstore.{js,jsonlz4,baklz4}",
+  "Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/sessionstore-backups/*.{js,jsonlz4,baklz4,bak}",
+  "home/*/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "home/*/.mozilla/firefox/*/{logins,logins-backup}.json",
+  "home/*/.mozilla/firefox/*/sessionstore.{js,jsonlz4,baklz4}",
+  "home/*/.mozilla/firefox/*/sessionstore-backups/*.{js,jsonlz4,baklz4,bak}",
+  "root/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "root/.mozilla/firefox/*/{logins,logins-backup}.json",
+  "root/.mozilla/firefox/*/sessionstore.{js,jsonlz4,baklz4}",
+  "root/.mozilla/firefox/*/sessionstore-backups/*.{js,jsonlz4,baklz4,bak}",
+  "home/*/snap/firefox/common/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "home/*/.var/app/org.mozilla.firefox/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "**/TorBrowser/Data/Browser/profile.default/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "**/TorBrowser/Data/Browser/profile.default/{logins,logins-backup}.json",
+  "**/TorBrowser/Data/Browser/profile.default/sessionstore.{js,jsonlz4,baklz4}",
+  "**/TorBrowser/Data/Browser/profile.default/sessionstore-backups/*.{js,jsonlz4,baklz4,bak}",
+]
+tipi = [
+  "Firefox Web History", "Firefox Web Visits", "Firefox Bookmarks", "Firefox Downloads", "Firefox Cookies",
+  "Firefox Form History", "Firefox FavIcons", "Firefox Logins", "Firefox Sessioni",
+]

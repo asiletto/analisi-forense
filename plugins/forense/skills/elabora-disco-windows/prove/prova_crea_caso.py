@@ -228,7 +228,17 @@ class ProvaCreaCaso(unittest.TestCase):
         codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img("snapshot"))])
         self.assertNotEqual(codice, 0)
         self.assertIn("QCOW2", err)
-        self.assertIn("qemu-img convert", err)
+        self.assertIn("prepara-immagine.py --immagine", err)
+        self.assertIn(f"--uscita {self.base.resolve()}/snapshot-qcow2.raw", err)    # accanto al caso, mai dentro
+        self.assertNotIn("--file-password", err)                          # QCOW2 non è cifrato
+        self.assertFalse(self.caso.exists())                              # nessun caso vuoto lasciato
+
+    def test_caso_esistente_senza_immagine_si_ferma(self):
+        casodb.apri(self.caso, crea=True).chiudi()                        # caso creato prima, senza immagine
+        FakeImmagine.formato_per_settore = {0: "QCOW2"}
+        codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img("snapshot"))])
+        self.assertNotEqual(codice, 0)
+        self.assertIn("prepara-immagine.py --immagine", err)
         caso = casodb.apri(self.caso, sola_lettura=True)
         self.assertIsNone(caso.leggi("immagine"))                         # nulla registrato a metà
         caso.chiudi()
@@ -237,7 +247,17 @@ class ProvaCreaCaso(unittest.TestCase):
         FakeImmagine.formato_per_settore = {0: "LUKS"}
         codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
         self.assertNotEqual(codice, 0)
-        self.assertIn("cryptsetup open --readonly", err)
+        self.assertIn("prepara-immagine.py --immagine", err)
+        self.assertIn("--file-password FILE_PASSWORD", err)               # mai una password sulla riga di comando
+        self.assertNotIn("--settore", err)                                # volume nudo: nessuna posizione
+        self.assertIn("cryptsetup open --readonly", err)                  # resta l'alternativa manuale
+
+    def test_immagine_vdi_ripiega_su_qemu_img(self):
+        FakeImmagine.formato_per_settore = {0: "VDI"}
+        codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img("disco.vdi"))])
+        self.assertNotEqual(codice, 0)
+        self.assertIn("prepara-immagine.py --immagine", err)
+        self.assertIn("disco-vdi.raw", err)
 
     def _avvisi(self):
         caso = casodb.apri(self.caso, sola_lettura=True)
@@ -259,6 +279,9 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertIn("[BitLocker: da preparare]", r["partizioni"][1]["descrizione"])
         avvisi = self._avvisi()
         self.assertTrue(any("P2: volume BitLocker" in a for a in avvisi), avvisi)
+        # il comando da lanciare porta la posizione presa dalla tabella delle partizioni
+        self.assertTrue(any("--settore 4096 --n-settori 90000 --file-password FILE_PASSWORD [--chiave-ripristino]" in a
+                            for a in avvisi), avvisi)
         self.assertTrue(any("--partizione P1" in a for a in avvisi), avvisi)
 
     def test_partizione_lvm_piccola_non_blocca_la_principale(self):
@@ -268,6 +291,16 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertEqual(codice, 0, err)
         self.assertEqual(json.loads(out)["chiavi"]["partizione_principale"], "P1")
         self.assertTrue(any("P3: volume LVM2" in a for a in self._avvisi()))
+        self.assertTrue(any("--settore 8192 --n-settori 50 --volume-logico NOME" in a for a in self._avvisi()))
+
+    def test_partizione_con_settore_da_4096(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 256, 9000, 4096, "Linux (0x83)")]
+        FakeImmagine.fs_per_settore = {256: None}
+        FakeImmagine.copie_per_settore = {}
+        FakeImmagine.formato_per_settore = {256: "LUKS"}
+        codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        self.assertTrue(any("--settore 256 --n-settori 9000 --byte-settore 4096" in a for a in self._avvisi()))
 
     def test_rilancio_stessa_immagine_non_duplica(self):
         p = self.img()

@@ -1,10 +1,10 @@
 ---
 name: artefatti-browser
-description: Dice quali artefatti dei browser Chromium (Google Chrome e Microsoft Edge) il plugin sa leggere da un disco Windows, da quale file nascono, come si interrogano e quali trappole hanno (password App-Bound v20 non decifrabili offline, cache in copie shadow, date WebKit, cookie cifrati). Usala quando devi rispondere a una domanda d'indagine sul web di un caso già elaborato (quali siti visitati, che cosa scaricato, quali ricerche, quali password salvate, cookie, cache, schede aperte, dati sincronizzati), capire un campo di un hit o un errore di un parser, lanciare un parser browser su file già estratti, o aggiungere/estendere un parser. Per elaborare un disco intero usa /forense:elabora-disco-windows.
+description: Dice quali artefatti dei browser Chromium (Google Chrome e Microsoft Edge) e di Firefox/Tor Browser il plugin sa leggere da un disco Windows o Linux, da quale file nascono, come si interrogano e quali trappole hanno (password App-Bound v20 non decifrabili offline, cache in copie shadow, date WebKit, cookie cifrati). Usala quando devi rispondere a una domanda d'indagine sul web di un caso già elaborato (quali siti visitati, che cosa scaricato, quali ricerche, quali password salvate, cookie, cache, schede aperte, dati sincronizzati), capire un campo di un hit o un errore di un parser, lanciare un parser browser su file già estratti, o aggiungere/estendere un parser. Per elaborare un disco intero usa /forense:elabora-disco-windows.
 compatibility: Richiede uv; le dipendenze Python si installano al primo lancio (serve la rete). credenziali-browser usa pycryptodome e regipy; gli altri sono senza dipendenze. flusso-browser legge direttamente dall'immagine con The Sleuth Kit (icat). macOS o Linux.
 ---
 
-# Artefatti dei browser (Chrome ed Edge)
+# Artefatti dei browser (Chrome, Edge, Firefox e Tor Browser)
 
 Quattro parser leggono gli artefatti dei browser Chromium (Chrome ed Edge: stesso formato, cartelle `AppData/Local/Google/Chrome/User Data` e `AppData/Local/Microsoft/Edge/User Data`) e scrivono *hit* nel database `CASO/caso.db`. I nomi dei tipi e dei campi sono quelli dello strumento di riferimento, con prefisso `Chrome`/`Edge`; i campi e i tipi senza equivalente nello strumento di riferimento sono "campo nostro" e gruppo `Nostri`. Date in UTC dai timestamp WebKit (microsecondi dal 1601). Di norma li lancia `/forense:elabora-disco-windows`; questa pagina serve a scegliere il tipo per una domanda e a non cadere nelle trappole. Scheda completa dei campi: `references/browser.md`.
 
@@ -23,6 +23,7 @@ Quattro parser leggono gli artefatti dei browser Chromium (Chrome ed Edge: stess
 | `sqlite-browser` | Web History, Web Visits, Downloads, Keyword Search Terms, Cookies, Autofill, Autofill Profiles, FavIcons, Top Sites, Shortcuts, Network Action Predictor | `History`, `Web Data`, `Cookies`, `Favicons`, `Top Sites`, `Shortcuts`, `Network Action Predictor` (SQLite, estratti) | no |
 | `credenziali-browser` | Logins; Passwords and Tokens (decifrate) | `Login Data`, `Login Data For Account` (+ `Local State` e master key DPAPI in flusso; SAM/SYSTEM estratti) | parziale |
 | `flusso-browser` | Cache Records, Local Storage, Session Storage, IndexedDB, Sync Data, Sessioni | cache blockfile (`data_*`, `f_*`), LevelDB (Local/Session Storage, IndexedDB, Sync Data), SNSS (`Sessions/Session_*`, `Tabs_*`) | sì |
+| `firefox` | Firefox Web History, Web Visits, Bookmarks, Downloads, Cookies, Form History, FavIcons, Logins, Sessioni | `places.sqlite`, `cookies.sqlite`, `formhistory.sqlite`, `favicons.sqlite` (SQLite), `logins.json`, `sessionstore.js`/`.jsonlz4`, `sessionstore-backups/*` (JSON/mozlz4) di profili Windows (`AppData/Roaming/Mozilla/Firefox/Profiles`), Linux (`~/.mozilla/firefox`, snap, flatpak) e Tor Browser (`TorBrowser/Data/Browser/profile.default`) | no |
 | `webcache` (IE/Edge legacy) | vedi `references/browser.md` | `WebCacheV01.dat` (ESE) | — |
 
 Elenco e stato: `uv run ${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts/elabora.py --caso CASO --elenca`.
@@ -36,6 +37,7 @@ Elenco e stato: `uv run ${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scrip
 | Quali siti ha visitato e quando? | Chrome/Edge Web History, Web Visits (catena di reindirizzamenti, tipo di transizione) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Web History' ORDER BY 1 LIMIT 100"` |
 | Che cosa ha scaricato? | Chrome/Edge Downloads (URL, percorso, stato, dimensione) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Downloads'"` |
 | Quali ricerche ha fatto? | Chrome/Edge Keyword Search Terms | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Keyword Search Terms'"` |
+| Firefox/Tor Browser: siti visitati, segnalibri, download, moduli, schede aperte? | Firefox Web History/Web Visits (campo `Transition Type`), Bookmarks, Downloads, Form History, Sessioni (campo `Stato`: Aperta/Chiusa) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE 'Firefox %'"` (campo `Browser`: Firefox o Tor Browser) |
 | Quali password sono salvate? Decifrabili? | Chrome/Edge Logins (campo `Cifratura` e `Stato decifratura`), Passwords and Tokens | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Logins'"` |
 | Quali cookie? | Chrome/Edge Cookies (host, scadenza, flag; `Value` solo se in chiaro) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Cookies' LIMIT 100"` |
 | Che cosa c'è in cache (URL, tipo, hash)? | Chrome/Edge Cache Records | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Cache Records' LIMIT 100"` |
@@ -53,6 +55,7 @@ Elenco e stato: `uv run ${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scrip
 ## Lanciare un parser da solo
 
 ```
+uv run ${CLAUDE_SKILL_DIR}/scripts/firefox.py --caso CASO --ingresso CASO/estratti/P3     # anche una cartella di profilo o un file solo
 uv run ${CLAUDE_SKILL_DIR}/scripts/sqlite_browser.py --caso CASO --ingresso CASO/estratti/P3
 uv run ${CLAUDE_SKILL_DIR}/scripts/credenziali_browser.py --caso CASO --ingresso CASO/estratti/P3 [--password PW | --hash-nt HEX] [--sid SID]
 uv run ${CLAUDE_SKILL_DIR}/scripts/flusso_browser.py --caso CASO [--partizione P3] [--minuti 15 --riprendi] [--conta] [--senza-cache]
@@ -62,7 +65,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/flusso_browser.py --caso CASO [--partizione P
 
 ## Limiti dichiarati
 
-- Firefox non è coperto (solo Chromium). Brave, Opera e altri Chromium funzionano se le cartelle hanno la stessa struttura ma non sono riconosciuti per nome.
+- Firefox (`firefox`): nome utente e password di `logins.json` sono cifrati (NSS) e non vengono letti: si riportano sito, nomi dei campi HTML, date e numero di usi (campo `Credenziali`). Dei cookie non si legge mai il valore (la colonna `value` non è nella SELECT). I nomi dei tipi `Firefox …` sono costruiti sul modello di quelli di Chrome e non sono verificati contro lo strumento di riferimento (non sono in `tipi-riferimento.tsv`). Un download è una riga per URL (Firefox tiene una sola annotazione per URL). `downloads.json`, `signons.sqlite`, i dati dei moduli e i cookie dentro le sessioni, cache e storage di Firefox non sono letti. I file JSON/mozlz4 (accessi, sessioni) vengono letti solo se l'estrazione li porta in `estratti/`; `places.sqlite` con `-wal` si legge con il WAL come per Chromium. mozlz4 si decomprime con un decodificatore LZ4 interno (nessuna dipendenza). Il parser non riconosce Brave, Opera e altri: Brave, Opera e altri Chromium funzionano se le cartelle hanno la stessa struttura ma non sono riconosciuti per nome.
 - Password v20/App-Bound: dichiarate, non decifrate (vedi sopra).
 - IndexedDB e Sync Data: valori V8/protobuf non deserializzati per intero; si riportano URL e stringhe leggibili (tipi `Nostri` o campo marcato).
 - SNSS: decodifica delle navigazioni delle schede (UpdateTabNavigation); non ogni comando di sessione.

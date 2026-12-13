@@ -9,13 +9,13 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 | Skill | Quando |
 |---|---|
 | `/forense:elabora-disco-windows` | elaborare un'immagine (Windows **o Linux**: il motore è generico), fare la timeline, cercare in un caso, calcolare hash, collaudare contro lo strumento di riferimento |
-| `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; XFS/Btrfs/LVM/LUKS da convertire prima |
+| `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; QCOW2/LUKS/LVM preparati con `prepara-immagine.py`, XFS/Btrfs da convertire prima |
 | `/forense:artefatti-windows` | sapere quali artefatti sono coperti, lanciare un parser da solo, aggiungerne uno |
 | `/forense:artefatti-linux` | i 9 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti) |
-| `/forense:artefatti-browser` | i 4 parser di Chrome ed Edge (cronologia, download, cookie, cache, sessioni, WebCache, password salvate via DPAPI) |
+| `/forense:artefatti-browser` | i 4 parser di Chrome ed Edge (cronologia, download, cookie, cache, sessioni, WebCache, password salvate via DPAPI) e quello di Firefox e Tor Browser |
 | `/forense:recupero-da-flusso` | carving per firma da spazio non allocato, file di paging/ibernazione e slack |
 | `/forense:archivi` | file dentro gli archivi ZIP, TAR, GZIP (anche annidati), letti in memoria |
-| `/forense:artefatti-memoria` | dump di RAM Windows e Linux con Volatility 3: processi, rete, servizi, malfind, bash |
+| `/forense:artefatti-memoria` | dump di RAM Windows e Linux x86 con Volatility 3: processi, rete, servizi, malfind, bash, DLL, handle, registro in memoria, file in cache, ambiente, SID, sessioni, moduli del kernel, file aperti, indizi di rootkit |
 | `/forense:analisi-forense` | condurre l'indagine: presa in carico, ordine di lavoro, relazione |
 
 ## Installazione
@@ -28,7 +28,7 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 ## Requisiti
 
 The Sleuth Kit (con libewf per gli E01), `uv`, SQLite con FTS5 (quello incluso in Python va bene). macOS o Linux.
-Facoltativi, dichiarati e solo per certe evidenze: Volatility 3 per la RAM (lo installa `uv`, servono i simboli), `qemu-img` per i dischi QCOW2/VDI, `cryptsetup` per i volumi LUKS. `verifica-ambiente.py` dice che cosa c'è.
+Facoltativi, dichiarati e solo per certe evidenze: Volatility 3 per la RAM (lo installa `uv`, servono i simboli); le librerie libyal per preparare QCOW2, BitLocker, LUKS e LVM2 (le installa `uv`); `qemu-img` solo per i dischi VDI. `verifica-ambiente.py` dice che cosa c'è.
 
 ```sh
 uv run skills/elabora-disco-windows/scripts/verifica-ambiente.py
@@ -106,10 +106,10 @@ plugins/forense/
 | Copie shadow | aperte come volumi: enumerate e, per i soli file diversi dal vivo, estratte e passate ai parser (hit `recuperato`) |
 | Deduplica, indice di ricerca, timeline | fatti |
 | Disco Linux ext2/3/4 (9 parser Linux) | fatto; provato su un disco Debian 12 |
-| Browser Chromium, carving, archivi annidati | fatti |
-| Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e segnalati, da convertire o decifrare prima |
-| Dump di RAM (Volatility 3) | fatto: processi, rete, servizi, malfind, bash; provato su un dump Windows 7 e su uno Linux Debian 12 |
-| Derivazioni (ricerche dagli URL, identificatori), Android, Firefox | non fatti |
+| Browser Chromium, Firefox e Tor Browser, carving, archivi annidati | fatti; Firefox provato su due profili reali (Linux e Tor Browser su Windows) |
+| Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e preparati in raw da `prepara-immagine.py` (librerie libyal; VDI con `qemu-img`); provato su immagini di prova pubbliche |
+| Dump di RAM (Volatility 3) | fatto: 18 tipi (processi, rete, servizi, malfind, bash, DLL, handle, registro, file, ambiente, SID, sessioni, moduli, file aperti, rootkit); provato su un dump Windows 7 e su uno Linux Debian 12; i Linux ARM sono rifiutati con un errore chiaro |
+| Derivazioni (ricerche dagli URL, identificatori), Android | non fatti |
 
 ## Licenza
 

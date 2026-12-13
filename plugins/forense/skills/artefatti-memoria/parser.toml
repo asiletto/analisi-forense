@@ -8,8 +8,12 @@
 [[parser]]
 nome = "memoria"
 script = "scripts/memoria.py"
-descrizione = "Dump di RAM Windows e Linux con Volatility 3: sistema, processi, rete, servizi, malfind, bash"
+descrizione = "Dump di RAM Windows e Linux con Volatility 3: sistema, processi, rete, servizi, malfind, bash, DLL, handle, registro, file in cache, ambiente, moduli del kernel, file aperti, indizi di rootkit"
 ingresso = ["*.mem", "*.raw", "*.vmem", "*.lime", "*.elf", "*.dmp", "*.bin", "*.img"]
 attivo = false
 tipi = ["Memoria - Sistema", "Memoria - Processi", "Memoria - Connessioni di rete", "Memoria - Servizi",
-        "Memoria - Regioni malfind", "Memoria - Comandi bash"]
+        "Memoria - Regioni malfind", "Memoria - Comandi bash",
+        "Memoria - DLL caricate", "Memoria - Handle", "Memoria - Hive del registro",
+        "Memoria - Avvio automatico (registro)", "Memoria - UserAssist (registro)", "Memoria - File in cache",
+        "Memoria - Variabili d'ambiente", "Memoria - SID dei processi", "Memoria - Sessioni",
+        "Memoria - Moduli del kernel", "Memoria - File aperti", "Memoria - Indizi rootkit"]

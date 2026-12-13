@@ -29,12 +29,22 @@ uv run S/elabora.py --caso CASO --immagine IMMAGINE.E01 --fuso Europe/Rome
 
 ## Dischi cifrati (BitLocker)
 
-Questo motore non decifra. `crea-caso` riconosce un volume BitLocker dalla firma (anche BitLocker To Go, il cui volume FAT "di scoperta" TSK elencherebbe senza errori pur non contenendo i dati):
+Il motore di elaborazione non decifra da solo, ma `prepara-immagine.py` sì: decifra un volume BitLocker in un raw, in sola lettura, con le librerie libyal in Python (`libbde`), senza programmi esterni, senza FUSE, senza root, anche su macOS. `crea-caso` riconosce un volume BitLocker dalla firma (anche BitLocker To Go, il cui volume FAT "di scoperta" TSK elencherebbe senza errori pur non contenendo i dati):
 
-- se è **l'intera immagine** (una chiavetta o un volume acquisito da solo) si ferma e dice di sbloccarla prima;
-- se è **una partizione** la elenca con la nota `[BitLocker: da preparare]` e un avviso. Se è il volume più grande (il tipico C: cifrato accanto a una piccola partizione di ripristino in chiaro) **non sceglie nessuna partizione principale**, per non far elaborare in silenzio quella sbagliata: decidi tu, oppure prepara il volume.
+- se è **l'intera immagine** (una chiavetta o un volume acquisito da solo) si ferma e stampa il comando esatto di `prepara-immagine.py`;
+- se è **una partizione** la elenca con la nota `[BitLocker: da preparare]` e un avviso che contiene il comando, già con `--settore` e `--n-settori` presi da `mmls`. Se è il volume più grande (il tipico C: cifrato accanto a una piccola partizione di ripristino in chiaro) **non sceglie nessuna partizione principale**, per non far elaborare in silenzio quella sbagliata: decidi tu, oppure prepara il volume.
 
-Il volume va **sbloccato prima** con la chiave o la password, in sola lettura, e riacquisito in un raw del volume decifrato con uno strumento esterno (per esempio `libbde`, `dislocker`, o un convertitore che accetta `--password`/`--recovery`); poi si elabora quel raw. Un volume decifrato è un file system nudo, senza tabella delle partizioni: `crea-caso` lo sceglie da solo come principale. Verificare l'hash dell'immagine originale prima e dopo (lo sblocco è in sola lettura e non deve modificarla) e dichiarare nel report la decifratura fatta. Senza la chiave, il volume resta cifrato e non analizzabile. Lo stesso riconoscimento vale per QCOW2, VDI, LUKS e LVM2 (vedi la skill `elabora-disco-linux`).
+```
+uv run S/prepara-immagine.py --immagine DISCO --uscita DECIFRATO.raw [--settore N --n-settori M] \
+       --file-password FILE_PASSWORD [--chiave-ripristino]
+uv run S/crea-caso.py --caso CASO --immagine DECIFRATO.raw      # poi elabora.py come al solito
+```
+
+- **La password non va mai sulla riga di comando** (si vedrebbe in `ps`): `--file-password FILE` (prima riga del file, permessi 600), oppure `--password-stdin`, oppure `--var-password NOME` (variabile d'ambiente). Con `--chiave-ripristino` la stringa è la chiave di ripristino a 48 cifre. Lo script non la stampa e non la salva né nel riepilogo né nel caso; va comunque dichiarato nel report *che* si è decifrato e con quale tipo di chiave, mai la chiave.
+- L'immagine è letta in sola lettura; l'uscita non deve esistere (non si sovrascrive nulla), è scritta in `USCITA.part` e rinominata alla fine. Su stdout esce un JSON con lo SHA-256 della sorgente e del raw, le dimensioni, l'offset usato e gli avvisi: copiarlo nel registro delle attività. L'uscita va **fuori** dalla cartella delle evidenze.
+- Un volume decifrato è un file system nudo, senza tabella delle partizioni: `crea-caso` lo sceglie da solo come principale. Il raw intermedio non si può evitare: i comandi di Sleuth Kit vogliono un file, non un oggetto Python.
+- Senza la chiave, il volume resta cifrato e non analizzabile. Se la libreria non si installa su quel sistema (ruote precompilate per macOS arm64/x86-64, Linux e Windows; altrimenti serve un compilatore), si ripiega sulla procedura manuale (`dislocker`, `bdeinfo`...), dichiarandola.
+- Lo stesso riconoscimento e lo stesso script valgono per QCOW2, LUKS e LVM2 (vedi la skill `elabora-disco-linux`); VDI ripiega su `qemu-img`.
 
 ## Le fasi
 

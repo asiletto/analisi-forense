@@ -548,6 +548,24 @@ class ProvaImmagine(unittest.TestCase):
         self.assertIsNone(c("x/dati.automaticDestinations-ms", b"MZ"))
         self.assertIsNone(c("Windows/System32/sru/SRU.log", b"MZ"))
 
+    def test_classifica_profili_gecko(self):
+        c = immagine.classifica
+        win = "Users/mario/AppData/Roaming/Mozilla/Firefox/Profiles/ab12.default"
+        lin = "home/mario/.mozilla/firefox/ab12.default"
+        tor = "Users/mario/Desktop/Tor Browser/Browser/TorBrowser/Data/Browser/profile.default"
+        self.assertEqual(c(f"{win}/logins.json", b'{"nextId":2,"logins":[]}'), "json")
+        self.assertEqual(c(f"{lin}/sessionstore.js", b'\xef\xbb\xbf ({"windows":[]})'), "json")
+        self.assertEqual(c(f"root/.mozilla/firefox/x.default/sessionstore-backups/previous.js", b'{"windows":[]}'), "json")
+        self.assertEqual(c(f"{tor}/sessionstore-backups/recovery.jsonlz4", b"mozLz40\x00\x10\x00\x00\x00"), "json")
+        self.assertEqual(c(f"{lin}/sessionstore.jsonlz4", b"mozLz40\x00abc"), "json")
+        # rifiutati: firma o struttura sbagliata, fuori da un profilo, eseguibili travestiti
+        self.assertIsNone(c(f"{lin}/sessionstore.jsonlz4", b"PK\x03\x04"))
+        self.assertIsNone(c(f"{win}/logins.json", b"MZ\x90\x00"))
+        self.assertIsNone(c(f"{win}/logins.json", b"<html><script>x</script>"))
+        self.assertIsNone(c(f"{win}/logins.json", b"\x00\x01\x02{binario"))
+        self.assertIsNone(c("Users/mario/Downloads/logins.json", b'{"logins":[]}'))
+        self.assertIsNone(c(f"{lin}/altro.json", b'{"a":1}'))
+
     def test_classifica_linux(self):
         c = immagine.classifica
         # ammessi: testo di sistema e dell'utente

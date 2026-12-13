@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON; e gli strumenti facoltativi dichiarati (Volatility 3, qemu-img, cryptsetup).
+"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON; e gli strumenti facoltativi dichiarati (Volatility 3, librerie libyal per i dischi QCOW2/BitLocker/LUKS/LVM2, qemu-img per VDI).
 
     uv run verifica-ambiente.py [--json]
 
@@ -28,8 +28,8 @@ ISTRUZIONI = {
 }
 UV = "uv:      https://docs.astral.sh/uv/getting-started/installation/"
 STRUMENTI_FACOLTATIVI = (
-    ("qemu-img", "QCOW2/VDI in raw", "brew install qemu | apt install qemu-utils; serve solo per i dischi QCOW2/VDI"),
-    ("cryptsetup", "LUKS", "solo Linux (apt install cryptsetup), con privilegi di root; serve solo per i volumi LUKS"),
+    ("qemu-img", "VDI in raw", "brew install qemu | apt install qemu-utils; serve solo per i dischi VirtualBox VDI "
+                               "(per QCOW2, BitLocker, LUKS e LVM2 bastano le librerie libyal installate da uv)"),
 )
 
 
@@ -79,6 +79,10 @@ def controlla() -> dict:
     voce("Volatility 3 (RAM)", uv is not None,
          "installato da uv al primo lancio del parser memoria (dipendenza PEP 723); servono i simboli: vedi "
          "skill artefatti-memoria" if uv else "serve uv", indispensabile=False)
+    voce("librerie libyal (QCOW2, BitLocker, LUKS, LVM2)", uv is not None,
+         "installate da uv al primo lancio di prepara-immagine.py (libqcow-python, libbde-python, libluksde-python, "
+         "libvslvm-python: ruote precompilate, nessun compilatore, nessun root, nessun FUSE)" if uv else "serve uv",
+         indispensabile=False)
     for nome, uso, come in STRUMENTI_FACOLTATIVI:
         p = shutil.which(nome)
         voce(f"{nome} ({uso})", p is not None, p or f"assente: {come}", indispensabile=False)

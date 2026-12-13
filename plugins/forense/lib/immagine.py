@@ -220,6 +220,14 @@ _RE_URL = modello_a_regex("Users/*/Favorites/**/*.url")
 _RE_STORIA_PS = modello_a_regex("Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/*_history.txt")
 _RE_OFFICE_RECENTI = modello_a_regex("Users/*/AppData/Roaming/Microsoft/Office/Recent/index.dat")
 _RE_WLAN = modello_a_regex("ProgramData/Microsoft/Wlansvc/Profiles/**/*.xml")
+# profili Gecko (Firefox, Tor Browser): accessi salvati (cifrati) e sessioni, JSON semplice o compresso mozlz4
+_CARTELLE_GECKO = ("Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*", "home/*/.mozilla/firefox/*",
+                   "root/.mozilla/firefox/*", "home/*/snap/firefox/common/.mozilla/firefox/*",
+                   "home/*/.var/app/org.mozilla.firefox/.mozilla/firefox/*", "**/TorBrowser/Data/Browser/profile.default")
+_RE_GECKO_JSON = tuple(modello_a_regex(f"{c}/{n}") for c in _CARTELLE_GECKO
+                       for n in ("{logins,logins-backup}.json", "sessionstore.js", "sessionstore-backups/*.{js,bak}"))
+_RE_GECKO_LZ4 = tuple(modello_a_regex(f"{c}/{n}") for c in _CARTELLE_GECKO
+                      for n in ("sessionstore.{jsonlz4,baklz4}", "sessionstore-backups/*.{jsonlz4,baklz4}"))
 _RIGA_OFFICE = re.compile(r"^[^=\[\]]+=\[F[0-9A-Fa-f]*\]\[T[0-9A-Fa-f]{16}\]")
 _RIGA_URL = re.compile(r"^(\[[^\]\r\n]{1,80}\]|[A-Za-z0-9_.]{1,40}=[^\r\n]{0,2000})$")
 
@@ -351,10 +359,10 @@ _CARTELLE_ESE = re.compile(r"(^|/)(sru|WebCache|WebCacheV01|Sum|SoftwareDistribu
                            r"Windows Mail|Applications/Windows|catroot2|ESENT)$", re.IGNORECASE)
 CATEGORIE = ("hive", "hive_log", "evtx", "sqlite", "sqlite_ausiliario", "ese", "ese_log", "lnk", "prefetch",
              "jumplist", "mft", "logfile", "usn", "testo", "xml_attivita", "cestino", "job", "xml_wlan",
-             "journal", "utmp", "collegamento")
+             "journal", "utmp", "collegamento", "json")
 
 
-_CATEGORIE_TESTO = ("testo", "xml_wlan", "xml_attivita")
+_CATEGORIE_TESTO = ("testo", "xml_wlan", "xml_attivita")      # "json" mozlz4 è binario: si controlla solo la firma
 
 
 def classifica(percorso: str, testa: bytes, dimensione: int | None = None) -> str | None:
@@ -419,6 +427,13 @@ def classifica(percorso: str, testa: bytes, dimensione: int | None = None) -> st
     if _RE_WLAN.match(p):
         righe = _testo_righe(testa, dimensione, 64 << 10)
         return "xml_wlan" if righe is not None and "<WLANProfile" in "".join(righe) else None
+    if any(r.match(p) for r in _RE_GECKO_LZ4):
+        return "json" if testa[:8] == b"mozLz40\x00" else None
+    if any(r.match(p) for r in _RE_GECKO_JSON):
+        inizio = testa[:65536].lstrip(b"\xef\xbb\xbf \t\r\n")
+        if inizio[:1] in (b"{", b"(") and _sembra_testo(testa[:65536]) and b"<script" not in testa[:65536].lower():
+            return "json"
+        return None
     if re.search(r"\.log\d?$", basso) and vuoto and re.search(r"(^|/)(config|appcompat/programs)(/|$)|/ntuser\.dat\.log\d?$|/usrclass\.dat\.log\d?$",
                                                              p, re.IGNORECASE):
         return "hive_log"
@@ -713,7 +728,8 @@ class Immagine:
                     destinazione.parent.mkdir(parents=True, exist_ok=True)
                     uscita = open(parziale, "wb")
                     primo = False
-                    verifica_testo = (categoria in _CATEGORIE_TESTO and b"\x00" not in blocco[:4096]
+                    verifica_testo = ((categoria in _CATEGORIE_TESTO or (categoria == "json" and blocco[:8] != b"mozLz40\x00"))
+                                      and b"\x00" not in blocco[:4096]
                                       and blocco[:2] not in (b"\xff\xfe", b"\xfe\xff"))     # UTF-16: non si controlla a blocchi
                     if not blocco:
                         break

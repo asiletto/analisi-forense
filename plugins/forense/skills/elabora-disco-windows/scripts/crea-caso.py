@@ -13,6 +13,8 @@
   dell'immagine (tutti i segmenti di un E01): minuti su immagini grandi, lanciarlo in background.
 - --fuso è il fuso della macchina esaminata (nome IANA, nome Windows o scostamento): serve a
   convertire in UTC le fonti in ora locale. Si può aggiungere dopo, rilanciando con --fuso.
+- Un contenitore o volume che Sleuth Kit non legge (QCOW2, VDI, LUKS, BitLocker, LVM2) è riconosciuto dalla
+  firma: il caso non si crea e il messaggio riporta il comando esatto di `prepara-immagine.py` che produce il raw.
 - Rilanciato su un caso esistente aggiorna ciò che manca senza duplicare nulla.
 """
 import argparse
@@ -46,6 +48,41 @@ def sha256_file(percorso: Path) -> str:
     return h.hexdigest()
 
 
+def comando_prepara(formato: str, percorso: Path, cartella: Path, partizione=None) -> str:
+    """Il comando `prepara-immagine.py` da lanciare per il volume `formato` (chiave di immagine.DA_PREPARARE).
+    `partizione` (immagine.Partizione) dà --settore, --n-settori e --byte-settore di un volume dentro una partizione.
+    La password non è mai nel comando: --file-password punta a un file che l'utente crea (permessi 600)."""
+    if formato == "VDI":    # nessuna libreria libyal: lo script ripiega su qemu-img (nel PATH)
+        extra = ""
+    elif formato in ("BitLocker", "LUKS"):
+        extra = " --file-password FILE_PASSWORD" + (" [--chiave-ripristino]" if formato == "BitLocker" else "")
+    elif formato == "LVM2":
+        extra = " --volume-logico NOME"
+    else:                   # QCOW2
+        extra = ""
+    posizione = ""
+    nome = f"{percorso.stem}-{formato.lower()}"
+    if partizione is not None:
+        posizione = f" --settore {partizione.settore_inizio} --n-settori {partizione.n_settori}"
+        if partizione.byte_settore != 512:
+            posizione += f" --byte-settore {partizione.byte_settore}"
+        nome += f"-{partizione.sigla}"
+    uscita = cartella.parent / f"{nome}.raw"
+    script = Path(__file__).resolve().with_name("prepara-immagine.py")
+    return f"uv run {script} --immagine {percorso} --uscita {uscita}{posizione}{extra}"
+
+
+def motivo_stop(img, percorso: Path, cartella: Path) -> str | None:
+    """Messaggio di stop se l'immagine è un contenitore o volume che TSK non decodifica, altrimenti None."""
+    formato = img.formato_volume(0)
+    if not formato:
+        return None
+    return (f"l'immagine è un volume {formato}, che Sleuth Kit non legge così. "
+            f"Prepararla con: {comando_prepara(formato, percorso, cartella)}  "
+            f"e poi creare il caso su quel raw (il comando non sovrascrive nulla; "
+            f"alternativa manuale: {immagine.DA_PREPARARE[formato]})")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--caso", required=True, help="cartella del caso da creare (o già esistente)")
@@ -70,6 +107,13 @@ def main() -> int:
     if nuovo and not args.immagine:
         print("errore: per creare un caso serve --immagine", file=sys.stderr)
         return 2
+    if nuovo:
+        # controllo prima di creare la cartella: un volume da preparare non deve lasciare un caso vuoto
+        percorso = Path(args.immagine).expanduser().resolve()
+        motivo = motivo_stop(immagine.Immagine(percorso), percorso, cartella)
+        if motivo:
+            print(f"errore: {motivo}", file=sys.stderr)
+            return 1
     caso = casodb.apri(cartella, crea=True)
     with caso.inizia_esecuzione(fase="crea-caso", sostituisci=False) as es:
         if args.nome:
@@ -88,10 +132,9 @@ def main() -> int:
             if not registrata:
                 # un contenitore o volume che TSK non decodifica (un QCOW2 passa per raw senza errori)
                 # darebbe un caso vuoto o fuorviante: meglio fermarsi e dire che cosa fare
-                formato = img.formato_volume(0)
-                if formato:
-                    raise casodb.ErroreCaso(f"l'immagine è un volume {formato}, che Sleuth Kit non legge così: "
-                                            f"{immagine.DA_PREPARARE[formato]}, poi elaborare quel raw")
+                motivo = motivo_stop(img, percorso, cartella)
+                if motivo:
+                    raise casodb.ErroreCaso(motivo)
                 # tutto o niente: se qualcosa fallisce il caso non resta registrato a metà
                 info = img.informazioni()
                 partizioni = img.partizioni()
@@ -117,8 +160,8 @@ def main() -> int:
                         descrizione = p.descrizione
                         if formato:     # cifrata o LVM: si elenca, ma non è elaborabile così
                             descrizione = f"{p.descrizione} [{formato}: da preparare]".strip()
-                            es.avviso(f"{p.sigla}: volume {formato}, non elaborabile così: "
-                                      f"{immagine.DA_PREPARARE[formato]}, poi elaborare quel raw")
+                            es.avviso(f"{p.sigla}: volume {formato}, non elaborabile così. Prepararlo con: "
+                                      f"{comando_prepara(formato, percorso, cartella, p)}  e poi elaborare quel raw")
                             if p.n_settori > da_preparare[0]:
                                 da_preparare = (p.n_settori, p.sigla, formato)
                         sid = caso.aggiungi_sorgente("partizione", None, padre_id=radice, nome=p.sigla,

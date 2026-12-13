@@ -10,7 +10,9 @@ Il parser si lancia dalla riga di comando con --risultati: legge i JSON come se 
 Volatility, quindi la prova non ha bisogno di un dump né dei simboli. Le funzioni pure (appiattimento,
 valori, riga di comando di Volatility, errori di Volatility) si provano importando lo script.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -85,6 +87,83 @@ WINDOWS = {
          "Protection": "PAGE_EXECUTE_READWRITE", "Tag": "VadS", "PrivateMemory": 1, "CommitCharge": 1,
          "Hexdump": "41 ba 80 00", "Disasm": "…", FIGLI: []},
     ],
+    "windows.dlllist": [
+        {"PID": 301, "Process": "prova.exe", "Base": 0x400000, "Size": 65536, "Name": "prova.exe",
+         "Path": "C:\\Programmi\\Esempio\\prova.exe", "LoadTime": None, "LoadCount": 65535, FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Base": 0x77000000, "Size": 1048576, "Name": "esempio.dll",
+         "Path": "C:\\Programmi\\Esempio\\esempio.dll", "LoadTime": "2020-03-05T09:30:02+00:00", "LoadCount": 2,
+         FIGLI: []},
+        {"PID": 300, "Process": "wscript.exe", "Base": 0x76000000, "Size": 4096, "Name": "N/A", "Path": "N/A",
+         "LoadTime": "2020-03-05T09:30:01+00:00", "LoadCount": 1, FIGLI: []},
+    ],
+    "windows.handles": [
+        {"PID": 301, "Process": "prova.exe", "Offset": 9000, "HandleValue": 8, "Type": "File",
+         "GrantedAccess": 0x120089, "Name": "\\Device\\HarddiskVolume1\\Esempio\\dati.txt", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Offset": 9001, "HandleValue": 12, "Type": "File",
+         "GrantedAccess": 1, "Name": "", FIGLI: []},                                  # senza nome: scartato
+        {"PID": 301, "Process": "prova.exe", "Offset": 9002, "HandleValue": 16, "Type": "Key",
+         "GrantedAccess": 9, "Name": "MACHINE\\SOFTWARE\\ESEMPIO", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Offset": 9003, "HandleValue": 20, "Type": "Mutant",
+         "GrantedAccess": 0x1f0001, "Name": "Esempio_Mutex", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Offset": 9004, "HandleValue": 24, "Type": "Event",
+         "GrantedAccess": 3, "Name": "Evento", FIGLI: []},                            # tipo non utile
+        {"PID": 300, "Process": "wscript.exe", "Offset": 9005, "HandleValue": 28, "Type": "Process",
+         "GrantedAccess": 0x1fffff, "Name": "prova.exe Pid 301", FIGLI: []},
+    ],
+    "windows.registry.hivelist": [
+        {"Offset": 0xfffff8a000010000, "FileFullPath": "", FIGLI: []},
+        {"Offset": 0xfffff8a000020000, "FileFullPath": "\\SystemRoot\\System32\\Config\\SOFTWARE", FIGLI: []},
+        {"Offset": 0xfffff8a000030000, "FileFullPath": "\\??\\C:\\Users\\utente\\ntuser.dat", FIGLI: []},
+    ],
+    "windows.registry.printkey": [
+        {"Hive Offset": 0xfffff8a000010000, "Key": "[NONAME]\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+         "Last Write Time": None, "Name": None, "Type": "Key", "Data": "", "Volatile": None, FIGLI: []},
+        {"Hive Offset": 0xfffff8a000020000,
+         "Key": "\\SystemRoot\\System32\\Config\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+         "Last Write Time": "2020-03-04T08:00:00+00:00", "Name": "Esempio", "Type": "REG_SZ",
+         "Data": "\"C:\\Programmi\\Esempio\\esempio.exe\" /avvio", "Volatile": False, FIGLI: []},
+        {"Hive Offset": 0xfffff8a000020000,                                            # doppione: stessa chiave e valore
+         "Key": "\\SystemRoot\\System32\\Config\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+         "Last Write Time": "2020-03-04T08:00:00+00:00", "Name": "Esempio", "Type": "REG_SZ",
+         "Data": "\"C:\\Programmi\\Esempio\\esempio.exe\" /avvio", "Volatile": False, FIGLI: []},
+        {"Hive Offset": 0xfffff8a000030000,
+         "Key": "\\??\\C:\\Users\\utente\\ntuser.dat\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+         "Last Write Time": "2020-03-05T07:00:00+00:00", "Name": "Aggiorna", "Type": "REG_SZ",
+         "Data": "C:\\Temp\\a.bat", "Volatile": False, FIGLI: []},
+        {"Hive Offset": 0xfffff8a0000f0000,                                            # hive sconosciuto alla hivelist
+         "Key": "\\??\\C:\\Altro\\x.dat\\Software\\Run", "Last Write Time": None, "Name": "Altro",
+         "Type": "REG_SZ", "Data": "altro.exe", "Volatile": False, FIGLI: []},
+    ],
+    "windows.registry.userassist": [
+        {"Hive Name": "\\??\\C:\\Users\\utente\\ntuser.dat", "Hive Offset": 1, "Name": None, "Type": "Key",
+         "Last Write Time": "2020-03-05T07:00:00+00:00", "Path": "Count", FIGLI: [
+             {"Hive Name": "\\??\\C:\\Users\\utente\\ntuser.dat", "Hive Offset": 1, "Name": "esempio.exe",
+              "Count": 3, "Focus Count": 5, "Time Focused": "0:01:30", "Last Updated": "2020-03-05T06:00:00+00:00",
+              "Last Write Time": "2020-03-05T07:00:00+00:00", "Raw Data": "00 11", "Type": "Value", FIGLI: []}]},
+    ],
+    "windows.filescan": [
+        {"Offset": 0x1000, "Name": "\\Device\\HarddiskVolume1\\Programmi\\Esempio\\esempio.exe", FIGLI: []},
+        {"Offset": 0x2000, "Name": "\\Device\\HarddiskVolume1\\Temp\\a.vbs", FIGLI: []},
+        {"Offset": 0x3000, "Name": None, FIGLI: []},
+    ],
+    "windows.envars": [
+        {"PID": 300, "Process": "wscript.exe", "Block": "0x1", "Variable": "TEMP", "Value": "C:\\Temp", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Block": "0x2", "Variable": "TEMP", "Value": "C:\\Temp", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Block": "0x2", "Variable": "TEMP", "Value": "C:\\Temp", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Block": "0x2", "Variable": "ESEMPIO_PASSWORD", "Value": "NonUnSegreto1", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Block": "0x2", "Variable": "VUOTA", "Value": "", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "Block": "0x2", "Variable": None, "Value": "senza nome", FIGLI: []},
+    ],
+    "windows.getsids": [
+        {"PID": 4, "Process": "System", "SID": "S-1-5-18", "Name": "Local System", FIGLI: []},
+        {"PID": 301, "Process": "prova.exe", "SID": "S-1-5-21-1-2-3-1001", "Name": None, FIGLI: []},
+    ],
+    "windows.sessions": [
+        {"Session ID": 1, "Session Type": "Console", "Process ID": 300, "Process": "wscript.exe",
+         "User Name": "ESEMPIO\\utente", "Create Time": "2020-03-05T09:00:00+00:00", FIGLI: []},
+        {"Session ID": None, "Session Type": None, "Process ID": 4, "Process": "System", "User Name": None,
+         "Create Time": None, FIGLI: []},
+    ],
 }
 
 LINUX = {
@@ -117,6 +196,45 @@ LINUX = {
     "linux.malfind": [
         {"PID": 950, "Process": "nc", "Start": 0x7f0000000000, "End": 0x7f0000001000, "Path": "Anonymous Mapping",
          "Protection": "rwx", "Hexdump": "7f 45 4c 46", "Disasm": "…", FIGLI: []},
+    ],
+    "linux.lsmod": [
+        {"Offset": 0xffffffffc0000000, "Module Name": "esempio_mod", "Code Size": 16384, "Taints": "OE",
+         "Load Arguments": "", "File Output": None, FIGLI: []},
+        {"Offset": 0xffffffffc0010000, "Module Name": "altro_mod", "Code Size": 8192, "Taints": "",
+         "Load Arguments": "debug=1", "File Output": None, FIGLI: []},
+    ],
+    "linux.hidden_modules": [
+        {"Offset": 0xffffffffc0010000, "Module Name": "altro_mod", "Code Size": 8192, "Taints": "",
+         "Load Arguments": "", "File Output": None, FIGLI: []},                      # già in lsmod: non è nascosto
+        {"Offset": 0xffffffffc0020000, "Module Name": "nascosto_mod", "Code Size": 4096, "Taints": "OE",
+         "Load Arguments": "", "File Output": None, FIGLI: []},
+    ],
+    "linux.check_modules": [],
+    "linux.lsof": [
+        {"PID": 900, "Process": "bash", "FD": 0, "Path": "/dev/pts/0", "Type": "CHR", "Inode": 3, "Mode": "crw--w----",
+         "Size": 0, "Modified": "2020-03-05T09:00:00+00:00", "Accessed": "2020-03-05T09:00:01+00:00", FIGLI: []},
+        {"PID": 900, "Process": "bash", "FD": 255, "Path": "/home/utente/esempio.sh", "Type": "REG", "Inode": 77,
+         "Mode": "-rw-r--r--", "Size": 120, "Modified": "2020-03-04T09:00:00+00:00", "Accessed": None, FIGLI: []},
+        {"PID": 900, "Process": "bash", "FD": 3, "Path": "socket:[1234]", "Type": "SOCK", "Inode": 1234, FIGLI: []},
+        {"PID": 900, "Process": "bash", "FD": 4, "Path": "anon_inode:[eventpoll]", "Type": None, "Inode": 1, FIGLI: []},
+        {"PID": 900, "Process": "bash", "FD": 5, "Path": None, "Type": "REG", "Inode": 2, FIGLI: []},
+    ],
+    "linux.envars": [
+        {"PID": 900, "PPID": 1, "COMM": "bash", "KEY": "HOME", "VALUE": "/home/utente", FIGLI: []},
+        {"PID": 950, "PPID": 900, "COMM": "nc", "KEY": "HOME", "VALUE": "/home/utente", FIGLI: []},
+        {"PID": 950, "PPID": 900, "COMM": "nc", "KEY": "ESEMPIO_TOKEN", "VALUE": "abcdef", FIGLI: []},
+    ],
+    "linux.check_syscall": [
+        {"Table Address": 1, "Table Name": "64bit", "Index": 0, "Handler Address": 10,
+         "Handler Symbol": "__x64_sys_read", FIGLI: []},
+        {"Table Address": 1, "Table Name": "64bit", "Index": 1, "Handler Address": 20,
+         "Handler Symbol": "UNKNOWN", FIGLI: []},
+        {"Table Address": 1, "Table Name": "64bit", "Index": 2, "Handler Address": 30,
+         "Handler Symbol": "gestore_esempio", FIGLI: []},
+    ],
+    "linux.tty_check": [
+        {"Name": "tty1", "Address": 100, "Module": "__kernel__", "Symbol": "n_tty_receive_buf", FIGLI: []},
+        {"Name": "tty2", "Address": 200, "Module": "esempio_mod", "Symbol": "gestore", FIGLI: []},
     ],
 }
 
@@ -170,9 +288,13 @@ class ProvaMemoria(unittest.TestCase):
         self.assertEqual(codice, 0, err)
         self.assertEqual(r["stato"], "riuscita")
         self.assertEqual(r["nota"], "dump windows")
-        self.assertEqual(r["hit_per_tipo"], {"Memoria - Sistema": 1, "Memoria - Processi": 4,
-                                             "Memoria - Connessioni di rete": 2, "Memoria - Servizi": 2,
-                                             "Memoria - Regioni malfind": 2})
+        self.assertEqual(r["hit_per_tipo"], {
+            "Memoria - Sistema": 1, "Memoria - Processi": 4, "Memoria - Connessioni di rete": 2,
+            "Memoria - Servizi": 2, "Memoria - Regioni malfind": 2, "Memoria - DLL caricate": 3,
+            "Memoria - Hive del registro": 3, "Memoria - Avvio automatico (registro)": 3,
+            "Memoria - UserAssist (registro)": 1, "Memoria - File in cache": 2,
+            "Memoria - Variabili d'ambiente": 3, "Memoria - SID dei processi": 2, "Memoria - Sessioni": 2})
+        self.assertEqual(r["n_errori"], 0)
         (s, _), = self.hit("Memoria - Sistema")
         self.assertEqual(s["Ora di sistema"], "2020-03-05T10:00:00.000000Z")
         self.assertEqual((s["64 bit"], s["Processori"], s["Simboli del kernel"]), ("sì", 2, "ntkrnlmp.pdb"))
@@ -228,8 +350,11 @@ class ProvaMemoria(unittest.TestCase):
         codice, r, err = esegui(self.caso, self.dump, self.base / "ris")
         self.assertEqual(codice, 0, err)
         self.assertEqual(r["nota"], "dump linux")
-        self.assertEqual(r["hit_per_tipo"], {"Memoria - Processi": 3, "Memoria - Connessioni di rete": 1,
-                                             "Memoria - Comandi bash": 1, "Memoria - Regioni malfind": 1})
+        self.assertEqual(r["hit_per_tipo"], {
+            "Memoria - Processi": 3, "Memoria - Connessioni di rete": 1, "Memoria - Comandi bash": 1,
+            "Memoria - Regioni malfind": 1, "Memoria - Moduli del kernel": 3, "Memoria - File aperti": 2,
+            "Memoria - Variabili d'ambiente": 2, "Memoria - Indizi rootkit": 3})
+        self.assertEqual(r["n_errori"], 0)
         self.assertEqual(r["n_avvisi"], 1)                          # non è Windows (con --risultati niente avviso sui simboli)
         proc = {p["Nome del processo"]: (p, rec) for p, rec in self.hit("Memoria - Processi")}
         self.assertEqual((proc["bash"][0]["UID"], proc["bash"][0]["Riga di comando"]), (1000, "-bash"))
@@ -257,6 +382,129 @@ class ProvaMemoria(unittest.TestCase):
         self.assertEqual(codice, 0, err)
         self.assertEqual(r["n_hit"], 0)
         self.assertTrue(any("dump non riconosciuto" in m for _, m, _ in self.errori()))
+
+    def test_windows_metadati(self):
+        scrivi(self.base / "ris", WINDOWS)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris")
+        self.assertEqual(codice, 0, err)
+        dll = {(d["Processo"], d.get("Nome della DLL")): d for d, _ in self.hit("Memoria - DLL caricate")}
+        d = dll[("prova.exe", "esempio.dll")]
+        self.assertEqual((d["Base"], d["Dimensione"], d["Percorso"], d["Ora di caricamento"]),
+                         ("0x77000000", 1048576, "C:\\Programmi\\Esempio\\esempio.dll", "2020-03-05T09:30:02.000000Z"))
+        self.assertNotIn("Ora di caricamento", dll[("prova.exe", "prova.exe")])      # senza ora: nessuna data
+        self.assertNotIn("Percorso", dll[("wscript.exe", None)])
+        self.assertEqual(sum(1 for (proc, _) in dll if proc == "prova.exe"), 2)
+        hive = {h["Offset"]: h for h, _ in self.hit("Memoria - Hive del registro")}
+        self.assertEqual(hive["0xfffff8a000020000"]["Percorso"], "\\SystemRoot\\System32\\Config\\SOFTWARE")
+        self.assertNotIn("Percorso", hive["0xfffff8a000010000"])
+        avvio = {a["Valore"]: a for a, _ in self.hit("Memoria - Avvio automatico (registro)")}
+        self.assertEqual(set(avvio), {"Esempio", "Aggiorna", "Altro"})                # chiavi senza valore e doppioni scartati
+        e = avvio["Esempio"]
+        self.assertEqual((e["Chiave"], e["Hive"]), ("Microsoft\\Windows\\CurrentVersion\\Run",
+                                                    "\\SystemRoot\\System32\\Config\\SOFTWARE"))
+        self.assertEqual((e["Comando"], e["Ultima scrittura della chiave"]),
+                         ('"C:\\Programmi\\Esempio\\esempio.exe" /avvio', "2020-03-04T08:00:00.000000Z"))
+        self.assertEqual(avvio["Aggiorna"]["Chiave"], "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce")
+        self.assertNotIn("Hive", avvio["Altro"])
+        (u, _), = self.hit("Memoria - UserAssist (registro)")
+        self.assertEqual((u["Programma"], u["Conteggio"], u["Conteggio in primo piano"], u["Ultima esecuzione"]),
+                         ("esempio.exe", 3, 5, "2020-03-05T06:00:00.000000Z"))
+        self.assertNotIn("Raw Data", u)
+        file = {f["Nome del file"]: f for f, _ in self.hit("Memoria - File in cache")}
+        self.assertEqual(set(file), {"esempio.exe", "a.vbs"})
+        self.assertEqual(file["a.vbs"]["Offset"], "0x2000")
+        env = {a["Variabile"]: a for a, _ in self.hit("Memoria - Variabili d'ambiente")}
+        self.assertEqual(env["TEMP"]["Numero di processi"], 2)
+        self.assertEqual(json.loads(env["TEMP"]["Processi"]), ["wscript.exe (300)", "prova.exe (301)"])
+        self.assertEqual((env["ESEMPIO_PASSWORD"]["Valore"], env["ESEMPIO_PASSWORD"]["Valore omesso"]), ("[omesso]", "sì"))
+        self.assertNotIn("NonUnSegreto1", json.dumps(env))
+        self.assertNotIn("Valore omesso", env["TEMP"])
+        sid = {a["PID"]: a for a, _ in self.hit("Memoria - SID dei processi")}
+        self.assertEqual((sid[4]["SID"], sid[4]["Account"]), ("S-1-5-18", "Local System"))
+        self.assertNotIn("Account", sid[301])
+        ses = {a["PID"]: a for a, _ in self.hit("Memoria - Sessioni")}
+        self.assertEqual((ses[300]["Sessione"], ses[300]["Utente"], ses[300]["Creata"]),
+                         (1, "ESEMPIO\\utente", "2020-03-05T09:00:00.000000Z"))
+
+    def test_handle_solo_con_opzione(self):
+        scrivi(self.base / "ris", WINDOWS)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris", "--handle")
+        self.assertEqual(codice, 0, err)
+        self.assertEqual(r["hit_per_tipo"]["Memoria - Handle"], 4)                    # File con nome, Key, Mutant, Process
+        tipi = {h["Tipo"]: h for h, _ in self.hit("Memoria - Handle")}
+        self.assertEqual(set(tipi), {"File", "Key", "Mutant", "Process"})
+        self.assertEqual((tipi["Mutant"]["Nome"], tipi["Mutant"]["Accesso"], tipi["Mutant"]["Handle"]),
+                         ("Esempio_Mutex", "0x1f0001", "0x14"))
+
+    def test_senza_parti(self):
+        scrivi(self.base / "ris", WINDOWS)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris", "--senza", "dll,filescan", "--senza", "registro",
+                                "--senza", "envars,sid,sessioni,malfind")
+        self.assertEqual(codice, 0, err)
+        self.assertEqual(set(r["hit_per_tipo"]), {"Memoria - Sistema", "Memoria - Processi",
+                                                  "Memoria - Connessioni di rete", "Memoria - Servizi"})
+        codice, _, err = esegui(self.caso, self.dump, self.base / "ris", "--senza", "dll,inesistente")
+        self.assertEqual(codice, 2)
+        self.assertIn("parte sconosciuta", err)
+
+    def test_metadati_mancanti_sono_errori_per_plugin(self):
+        ris = {k: v for k, v in WINDOWS.items() if k in ("windows.info", "windows.pslist", "windows.psscan",
+                                                         "windows.cmdline", "windows.netscan", "windows.svcscan")}
+        scrivi(self.base / "ris", ris)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris", "--senza", "malfind")
+        self.assertEqual(codice, 0, err)
+        dove = {d for _, _, d in self.errori()}
+        self.assertEqual(dove, {"windows.dlllist", "windows.registry.hivelist", "windows.registry.printkey",
+                                "windows.registry.userassist", "windows.filescan", "windows.envars",
+                                "windows.getsids", "windows.sessions"})
+
+    def test_linux_metadati(self):
+        scrivi(self.base / "ris", LINUX)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris")
+        self.assertEqual(codice, 0, err)
+        mod = {m["Modulo"]: m for m, _ in self.hit("Memoria - Moduli del kernel")}
+        self.assertEqual({k: v["Nascosto"] for k, v in mod.items()},
+                         {"esempio_mod": "no", "altro_mod": "no", "nascosto_mod": "sì"})
+        self.assertEqual(json.loads(mod["altro_mod"]["Visto da"]), ["lsmod", "hidden_modules"])
+        self.assertEqual((mod["nascosto_mod"]["Indirizzo"], mod["nascosto_mod"]["Dimensione"]), ("0xffffffffc0020000", 4096))
+        self.assertEqual(mod["altro_mod"]["Argomenti di caricamento"], "debug=1")
+        lsof = {f["Percorso"]: f for f, _ in self.hit("Memoria - File aperti")}
+        self.assertEqual(set(lsof), {"/dev/pts/0", "/home/utente/esempio.sh"})        # niente socket, anon_inode, senza percorso
+        f = lsof["/home/utente/esempio.sh"]
+        self.assertEqual((f["PID"], f["Descrittore"], f["Tipo"], f["Dimensione"], f["Modificato"]),
+                         (900, 255, "REG", 120, "2020-03-04T09:00:00.000000Z"))
+        env = {a["Variabile"]: a for a, _ in self.hit("Memoria - Variabili d'ambiente")}
+        self.assertEqual(json.loads(env["HOME"]["Processi"]), ["bash (900)", "nc (950)"])
+        self.assertEqual((env["ESEMPIO_TOKEN"]["Valore"], env["ESEMPIO_TOKEN"]["Valore omesso"]), ("[omesso]", "sì"))
+        rk = {(a["Controllo"], a["Voce"]): a for a, _ in self.hit("Memoria - Indizi rootkit")}
+        self.assertEqual(set(rk), {("tabella delle chiamate di sistema", "64bit #1"),
+                                   ("tabella delle chiamate di sistema", "64bit #2"), ("gestori dei tty", "tty2")})
+        self.assertEqual(rk[("tabella delle chiamate di sistema", "64bit #1")]["Simbolo"], "UNKNOWN")
+        self.assertEqual(rk[("gestori dei tty", "tty2")]["Modulo"], "esempio_mod")
+
+    def test_linux_plugin_con_nome_nuovo_e_errori(self):
+        ris = {k: v for k, v in LINUX.items() if k not in ("linux.hidden_modules", "linux.check_syscall", "linux.lsmod")}
+        ris["linux.malware.hidden_modules"] = LINUX["linux.hidden_modules"]          # il nome dei plugin cambia tra versioni
+        scrivi(self.base / "ris", ris)
+        codice, r, err = esegui(self.caso, self.dump, self.base / "ris", "--senza", "lsof,envars,malfind")
+        self.assertEqual(codice, 0, err)
+        mod = {m["Modulo"]: m["Nascosto"] for m, _ in self.hit("Memoria - Moduli del kernel")}
+        self.assertEqual(mod, {"altro_mod": "sì", "nascosto_mod": "sì"})              # senza lsmod nessun modulo è visibile
+        dove = {d for liv, _, d in self.errori() if liv == "errore"}
+        self.assertEqual(dove, {"linux.lsmod", "linux.check_syscall"})                # un plugin fallito è un errore, non un'assenza
+        self.assertEqual(r["hit_per_tipo"]["Memoria - Indizi rootkit"], 1)             # solo tty: syscall mancante
+
+    def test_dump_lime_arm_errore_chiaro(self):
+        lime = self.base / "arm.lime"
+        banner = b"Linux version 6.1.0-18-arm64 (debian-kernel@lists.debian.org) (gcc-12) #1 SMP Debian 6.1.76-1\x00"
+        lime.write_bytes(b"EMiL" + b"\x00" * 100 + banner + b"\x00" * 5000)
+        p = subprocess.run(["uv", "run", "--quiet", str(SCRIPT), "--caso", str(self.caso), "--ingresso", str(lime),
+                            "--simboli", str(self.base)], capture_output=True, text=True)      # niente --risultati: il vero percorso
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["n_hit"], 0)
+        (liv, msg, dove), = [e for e in self.errori() if e[0] == "errore"]
+        self.assertIn("kernel Linux ARM non supportato", msg)
+        self.assertEqual(dove, "arm.lime")
 
 
 class ProvaFunzioni(unittest.TestCase):
@@ -313,6 +561,113 @@ class ProvaFunzioni(unittest.TestCase):
                 with self.assertRaisesRegex(m.ErroreVol, "inattesa"):
                     m.esegui_plugin(a, Path("x.mem"), "p", None)
             self.assertIn("### windows.pslist (uscita 1)", log.read_text())
+
+
+class ProvaInProcesso(unittest.TestCase):
+    """Stesse esecuzioni di sopra ma nello stesso processo (misura della copertura) e i percorsi senza --risultati."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = carica_script()
+
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.base = Path(self._d.name)
+        self.dump = self.base / "PC.mem"
+        self.dump.write_bytes(b"\x00" * 4096)
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def lancia(self, *extra, risultati=True, caso="caso"):
+        m = self.m
+        argv = ["--caso", str(self.base / caso), "--ingresso", str(self.dump), *extra]
+        if risultati:
+            argv += ["--risultati", str(self.base / "ris")]
+        m.crea_caso_se_manca(argv)
+        uscita = io.StringIO()
+        with contextlib.redirect_stdout(uscita):
+            codice = m.parser_comune.avvia(str(SCRIPT), m.elabora, m.VERSIONE,
+                                           aggiungi_argomenti=m.aggiungi_argomenti, argv=argv)
+        return codice, json.loads(uscita.getvalue().strip().splitlines()[-1])
+
+    def test_windows_e_linux_complete(self):
+        scrivi(self.base / "ris", {**WINDOWS, **LINUX})
+        codice, r = self.lancia("--sistema", "windows", "--handle")
+        self.assertEqual((codice, r["n_errori"]), (0, 0))
+        self.assertEqual(r["hit_per_tipo"]["Memoria - Handle"], 4)
+        self.assertEqual(r["hit_per_tipo"]["Memoria - Avvio automatico (registro)"], 3)
+        codice, r = self.lancia("--sistema", "linux", caso="linux")
+        self.assertEqual((codice, r["n_errori"], r["nota"]), (0, 0, "dump linux"))
+        self.assertEqual(r["hit_per_tipo"]["Memoria - Indizi rootkit"], 3)
+        codice, r = self.lancia("--senza", "moduli,lsof,envars,rootkit,malfind", "--sistema", "linux", caso="linux2")
+        self.assertNotIn("Memoria - Moduli del kernel", r["hit_per_tipo"])
+
+    def test_plugin_rotti_e_sistema_automatico(self):
+        scrivi(self.base / "ris", {**LINUX, "linux.lsof": [], "linux.envars": []}, rotti=("linux.lsmod", "linux.tty_check"))
+        codice, r = self.lancia()
+        self.assertEqual(codice, 0)
+        self.assertEqual(r["n_errori"], 2)                     # lsmod e tty_check; hidden_modules e check_modules ci sono
+
+    def test_banner_e_diagnosi(self):
+        m = self.m
+        f = self.base / "x.raw"
+        (self.base / "vuoto").write_bytes(b"")
+        self.assertIsNone(m.banner_linux(self.base / "vuoto"))
+        f.write_bytes(b"Linux version senza numero\x00" + b"\x00" * 100)
+        self.assertIsNone(m.banner_linux(f))
+        arm = b"Linux version 6.1.0-18-arm64 (debian-kernel@lists.debian.org) (gcc-12) #1 SMP\x00"
+        f.write_bytes(b"\x00" * 1000 + arm)
+        self.assertEqual(m.banner_linux(f, blocco=300), arm[:-1].decode())      # a cavallo di due blocchi
+        self.assertTrue(m.kernel_arm(m.banner_linux(f)))
+        self.assertFalse(m.kernel_arm("Linux version 6.1.0-57-amd64 (x86_64-linux-gnu-gcc aarch64-cross)"))
+        self.assertFalse(m.kernel_arm(None))
+        self.assertIn("ARM non supportato", m.spiega_non_riconosciuto(f))
+        f.write_bytes(b"Linux version 6.1.0-57-amd64 (debian-kernel) #1 SMP\x00")
+        self.assertIn("senza profilo", m.spiega_non_riconosciuto(f))
+        f.write_bytes(b"\x00" * 100)
+        self.assertEqual(m.spiega_non_riconosciuto(f), "")
+        self.assertEqual(m.spiega_non_riconosciuto(self.base / "inesistente"), "")
+
+    def test_percorso_vero_senza_risultati_con_volatility_finto(self):
+        """Senza --risultati: il motivo del rifiuto (banner del kernel) finisce nell'errore; con ELF x86 senza profilo."""
+        m = self.m
+        self.dump.write_bytes(b"\x7fELF" + b"\x00" * 64 + b"Linux version 6.1.0-57-amd64 (debian-kernel) #1\x00")
+        ko = mock.Mock(returncode=1, stdout="", stderr="Volatility 3 Framework 2.28\nUnsatisfied requirement x\n")
+        with mock.patch.object(m.subprocess, "run", return_value=ko):
+            codice, r = self.lancia(risultati=False)
+        self.assertEqual((codice, r["n_hit"], r["n_errori"]), (0, 0, 1))
+        caso = casodb.apri(self.base / "caso", sola_lettura=True)
+        msg = caso.db.execute("SELECT messaggio FROM errore WHERE livello = 'errore'").fetchone()[0]
+        caso.chiudi()
+        self.assertIn("senza profilo", msg)
+        self.assertTrue((self.base / "caso" / "log" / "memoria-PC.mem.log").is_file())
+
+
+class ProvaFunzioniMetadati(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = carica_script()
+
+    def test_valori_vuoti_e_ruoli(self):
+        m = self.m
+        self.assertIsNone(m.handle({"Type": "File", "Name": ""}))
+        self.assertIsNone(m.handle({"Type": "Event", "Name": "x"}))
+        self.assertIsNone(m.userassist({"Name": None}))
+        self.assertIsNone(m.file_in_cache({"Name": None}))
+        self.assertIsNone(m.file_aperto({"Path": "socket:[1]", "Type": None}))
+        self.assertIsNone(m.indizio_syscall({"Handler Symbol": "__x64_sys_read"}))
+        self.assertEqual(m.indizio_syscall({"Handler Symbol": "xyz", "Table Name": "64bit", "Index": 5})["Motivo"],
+                         "gestore che non è una funzione sys_*")
+        self.assertIsNone(m.indizio_tty({"Module": "__kernel__", "Symbol": "n_tty_receive_buf"}))
+        self.assertEqual(m.indizio_tty({"Module": "__kernel__", "Symbol": "UNKNOWN", "Name": "t"})["Voce"], "t")
+        self.assertEqual(m.file_in_cache({"Name": "C:\\\\"})["Nome del file"], None)
+        self.assertEqual(m.salti(mock.Mock(senza=["dll, lsof", ""], senza_malfind=True)), {"dll", "lsof", "malfind"})
+        self.assertEqual(m.salti(mock.Mock(senza=None, senza_malfind=False)), set())
+        self.assertEqual(m.nome_facoltativo("dll,lsof"), "dll,lsof")
+        # i campi dei nuovi tipi hanno ruoli che il database conosce (la prova con il database vero li definisce tutti)
+        self.assertEqual(m.variabili_ambiente([{"Variable": "X", "Value": None, "Process": None, "PID": None}])[0]["Processi"],
+                         ["? (None)"])
 
 
 if __name__ == "__main__":

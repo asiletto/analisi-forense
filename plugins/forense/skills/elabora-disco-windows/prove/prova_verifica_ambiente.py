@@ -31,9 +31,9 @@ class ProvaVerificaAmbiente(unittest.TestCase):
         r = esegui("--json")
         esito = json.loads(r.stdout)
         nomi = {v["nome"]: v for v in esito["voci"]}
-        for n in ("mmls", "uv", "SQLite FTS5", "Volatility 3 (RAM)", "qemu-img (QCOW2/VDI in raw)", "cryptsetup (LUKS)"):
+        for n in ("mmls", "uv", "SQLite FTS5", "Volatility 3 (RAM)", "qemu-img (VDI in raw)", "librerie libyal (QCOW2, BitLocker, LUKS, LVM2)"):
             self.assertIn(n, nomi)
-        for n in ("Volatility 3 (RAM)", "qemu-img (QCOW2/VDI in raw)", "cryptsetup (LUKS)"):
+        for n in ("Volatility 3 (RAM)", "qemu-img (VDI in raw)", "librerie libyal (QCOW2, BitLocker, LUKS, LVM2)"):
             self.assertFalse(nomi[n]["indispensabile"])
         self.assertEqual(r.returncode, 1 if esito["manca"] else 0)
 
@@ -43,7 +43,8 @@ class ProvaVerificaAmbiente(unittest.TestCase):
         self.assertIn("MANCA", r.stdout)
         self.assertIn("manca (facoltativo) qemu-img", r.stdout)
         self.assertIn("Come installare", r.stdout)
-        self.assertIn("serve uv", r.stdout)                 # senza uv anche Volatility non si può installare
+        self.assertIn("serve uv", r.stdout)                 # senza uv anche Volatility e le librerie libyal non si installano
+        self.assertIn("manca (facoltativo) librerie libyal", r.stdout)
 
 
 if __name__ == "__main__":
