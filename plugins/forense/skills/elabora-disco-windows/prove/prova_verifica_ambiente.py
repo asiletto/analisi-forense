@@ -13,7 +13,12 @@ import json
 import os
 import subprocess
 import sys
+import contextlib
+import importlib.util
+import io
+import sqlite3
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verifica-ambiente.py"
@@ -45,6 +50,43 @@ class ProvaVerificaAmbiente(unittest.TestCase):
         self.assertIn("Come installare", r.stdout)
         self.assertIn("serve uv", r.stdout)                 # senza uv anche Volatility e le librerie libyal non si installano
         self.assertIn("manca (facoltativo) librerie libyal", r.stdout)
+
+
+def carica():
+    spec = importlib.util.spec_from_file_location("verifica_ambiente", SCRIPT)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+class FintaConnessione:
+    def execute(self, *_):
+        raise sqlite3.OperationalError("modulo assente")
+
+
+class ProvaFunzioni(unittest.TestCase):
+    def setUp(self):
+        self.va = carica()
+
+    def test_comando_che_non_parte(self):
+        self.assertTrue(self.va._uscita(["/nessuna-cartella/programma"]).startswith("errore: "))
+
+    def test_sqlite_senza_fts5_ne_json(self):
+        with mock.patch.object(self.va.sqlite3, "connect", return_value=FintaConnessione()):
+            esito = self.va.controlla()
+        voci = {v["nome"]: v for v in esito["voci"]}
+        self.assertFalse(voci["SQLite FTS5"]["presente"])
+        self.assertFalse(voci["SQLite JSON"]["presente"])
+        self.assertIn("SQLite FTS5", esito["manca"])
+
+    def test_tutto_presente(self):
+        finto = {"sistema": "PC-PROVA", "python": "3.12", "voci": [
+            {"nome": "uv", "presente": True, "dettaglio": "uv 0.9", "indispensabile": True}], "manca": []}
+        uscita = io.StringIO()
+        with mock.patch.object(self.va, "controlla", return_value=finto), \
+             mock.patch.object(sys, "argv", ["verifica-ambiente.py"]), contextlib.redirect_stdout(uscita):
+            self.assertEqual(self.va.main(), 0)
+        self.assertIn("Tutto il necessario è presente.", uscita.getvalue())
 
 
 if __name__ == "__main__":
