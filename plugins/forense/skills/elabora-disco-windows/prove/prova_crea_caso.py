@@ -287,6 +287,11 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertNotIn("partizione_principale", r["chiavi"])
         self.assertIn("cifrato", r["partizioni"][1]["descrizione"])
         self.assertEqual(r["n_avvisi"], 1)
+        # l'avviso riporta il comando esatto che decifra il contenitore (password mai sulla riga di comando)
+        avvisi = self._avvisi()
+        self.assertTrue(any("P1V1: volume APFS cifrato (FileVault) Cifrato" in a and "prepara-immagine.py" in a
+                            and "--formato apfs" in a and "--settore 40 --n-settori 8000" in a
+                            and "--file-password FILE_PASSWORD" in a and "--chiave-ripristino" in a for a in avvisi), avvisi)
 
     def test_apfs_pstat_guasto(self):
         FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 8000, 512, "disk image")]

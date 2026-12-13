@@ -578,7 +578,9 @@ def usagestats_v2(con_extra: bool = True) -> bytes:
     e2 = pb_v(1, 1) + pb_v(2, 3) + pb_v(3, 2000) + pb_v(5, 2) + pb_v(8, 45)
     e3 = pb_v(1, 2) + pb_v(2, 9) + pb_v(3, 3000) + pb_v(5, 15) + pb_v(8, 77)    # classe non nei mappings; bucket ignoto
     e4 = pb_v(5, 18) + pb_v(3, 4000)                                         # senza pacchetto
-    tot = (pb_v(1, 86_400_000) + pb_v(2, 1) + pb_v(3, 1) + pb_l(20, p1) + pb_l(20, p2) + pb_l(20, p3)
+    contatori = pb_l(12, pb_v(1, 3) + pb_v(2, 7000)) + pb_l(10, pb_v(1, 2))          # keyguard mostrato; interattivo senza tempo
+    config = pb_l(21, pb_l(1, b"cfg") + pb_v(2, 2000) + pb_v(3, 9000) + pb_v(4, 4) + pb_v(5, 1))
+    tot = (pb_v(1, 86_400_000) + pb_v(2, 1) + pb_v(3, 1) + contatori + config + pb_l(20, p1) + pb_l(20, p2) + pb_l(20, p3)
            + pb_l(22, e1) + pb_l(22, e2) + pb_l(22, e3) + pb_l(22, e4))
     if con_extra:
         tot += pb_l(23, pb_l(1, "com.pendente") + pb_v(3, 5)) + pb_l(24, pb_l(1, "com.uso") + pb_v(2, 5))
@@ -617,4 +619,250 @@ def mmssms_allegati(percorso: Path) -> Path:
     INSERT INTO part VALUES (11, 1, 5, 'application/zip', 'cartella.zip', NULL, NULL, NULL, '{d}PART_6.zip', NULL);
     INSERT INTO part VALUES (12, 1, 6, 'text/x-vcard', 'c.vcf', NULL, NULL, NULL, '{d}PART_7.vcf', NULL);
     INSERT INTO part VALUES (13, NULL, 0, 'image/png', 'senza_mid.png', NULL, NULL, NULL, '{d}PART_4.png', NULL);
+    """)
+
+
+# ------------------------------------------------------------------ WhatsApp e Telegram (schemi minimi, dati inventati)
+
+def b64_sha256(dati: bytes) -> str:
+    import base64
+    import hashlib
+    return base64.b64encode(hashlib.sha256(dati).digest()).decode()
+
+
+FOTO_WA = b"\xff\xd8\xff\xe0" + b"foto-whatsapp-inventata" * 20
+VIDEO_WA = b"\x00\x00\x00\x18ftypmp42" + b"video-inventato" * 20
+DOC_WA = b"%PDF-1.4 documento inventato"
+
+
+def whatsapp_wa_db(percorso: Path) -> Path:
+    return sqlite(percorso, """
+    CREATE TABLE wa_contacts(_id INTEGER PRIMARY KEY, jid TEXT, is_whatsapp_user BOOLEAN, status TEXT,
+        status_timestamp INTEGER, number TEXT, display_name TEXT, given_name TEXT, family_name TEXT, wa_name TEXT,
+        company TEXT);
+    INSERT INTO wa_contacts VALUES (1, '390000000001@s.whatsapp.net', 1, 'ciao a tutti', 1577934245000, '+39 000 0000001',
+        'Mario Rossi', 'Mario', 'Rossi', 'Mario R.', NULL);
+    INSERT INTO wa_contacts VALUES (2, '390000000004@s.whatsapp.net', 0, NULL, 0, '+39 000 0000004', NULL, NULL, NULL,
+        'Anna', 'Ditta Esempio');
+    INSERT INTO wa_contacts VALUES (3, NULL, 1, NULL, NULL, NULL, 'senza jid', NULL, NULL, NULL, NULL);
+    """)
+
+
+def whatsapp_msgstore_nuovo(percorso: Path) -> Path:
+    t = 1_577_934_245_000
+    return sqlite(percorso, f"""
+    CREATE TABLE jid(_id INTEGER PRIMARY KEY, user TEXT, server TEXT, agent INT, device INT, type INT, raw_string TEXT);
+    INSERT INTO jid VALUES (1, '390000000001', 's.whatsapp.net', 0, 0, 0, '390000000001@s.whatsapp.net');
+    INSERT INTO jid VALUES (2, '120363000000000001', 'g.us', 0, 0, 1, '120363000000000001@g.us');
+    INSERT INTO jid VALUES (3, 'status', 'broadcast', 0, 0, 11, 'status@broadcast');
+    INSERT INTO jid VALUES (4, '390000000004', 's.whatsapp.net', 0, 0, 0, '390000000004@s.whatsapp.net');
+    INSERT INTO jid VALUES (5, '390000000009', 'lid', 0, 0, 0, NULL);
+    INSERT INTO jid VALUES (6, NULL, NULL, 0, 0, 0, NULL);
+    INSERT INTO jid VALUES (7, 'lista', 'broadcast', 0, 0, 5, 'lista@broadcast');
+    INSERT INTO jid VALUES (8, '1', 'newsletter', 0, 0, 5, '1@newsletter');
+    CREATE TABLE chat(_id INTEGER PRIMARY KEY, jid_row_id INT, hidden INT, subject TEXT, created_timestamp INT,
+        sort_timestamp INT, archived INT, unseen_message_count INT);
+    INSERT INTO chat VALUES (1, 1, 0, NULL, {t}, {t + 9000}, 0, 2);
+    INSERT INTO chat VALUES (2, 2, 0, 'Gruppo prova', {t}, {t + 5000}, 1, 0);
+    INSERT INTO chat VALUES (3, 3, 1, NULL, 0, 0, NULL, NULL);
+    INSERT INTO chat VALUES (4, 99, 0, NULL, NULL, NULL, 0, 0);
+    INSERT INTO chat VALUES (5, 7, 0, NULL, NULL, NULL, 0, 0);
+    INSERT INTO chat VALUES (6, 8, 0, NULL, NULL, NULL, 0, 0);
+    CREATE TABLE message(_id INTEGER PRIMARY KEY, chat_row_id INT, from_me INT, key_id TEXT, sender_jid_row_id INT,
+        status INT, timestamp INT, received_timestamp INT, message_type INT, text_data TEXT, starred INT);
+    INSERT INTO message VALUES (1, 1, 0, 'K1', 0, 0, {t}, {t + 100}, 0, 'ciao', 0);
+    INSERT INTO message VALUES (2, 1, 1, 'K2', 0, 13, {t + 1000}, 0, 0, 'ok', 1);
+    INSERT INTO message VALUES (3, 2, 0, 'K3', 4, 0, {t + 2000}, {t + 2050}, 1, NULL, 0);
+    INSERT INTO message VALUES (4, 2, 1, 'K4', 0, 5, {t + 3000}, 0, 3, NULL, 0);
+    INSERT INTO message VALUES (5, 2, 0, 'K5', 4, 0, {t + 4000}, 0, 9, NULL, 0);
+    INSERT INTO message VALUES (6, 3, 0, 'K6', 0, 0, {t + 5000}, 0, 7, NULL, 0);
+    INSERT INTO message VALUES (7, 99, NULL, 'K7', 0, 0, 0, 0, 25, 'tipo ignoto', 0);
+    INSERT INTO message VALUES (8, 1, 0, 'K8', 0, 0, {t + 6000}, 0, 2, NULL, 0);
+    INSERT INTO message VALUES (9, 1, 0, 'K9', 0, 0, {t + 7000}, 0, 20, NULL, 0);
+    INSERT INTO message VALUES (10, 1, 0, 'K10', 0, 0, {t + 8000}, 0, 3, NULL, 0);
+    INSERT INTO message VALUES (11, 1, 0, 'K11', 0, 0, {t + 9000}, 0, NULL, NULL, 0);
+    CREATE TABLE message_media(message_row_id INT, file_path TEXT, file_size INT, mime_type TEXT, media_name TEXT,
+        file_hash TEXT, media_duration INT, width INT, height INT, media_caption TEXT, media_key BLOB);
+    INSERT INTO message_media VALUES (3, 'Media/WhatsApp Images/IMG-1.jpg', {len(FOTO_WA)}, 'image/jpeg', NULL, '{b64_sha256(FOTO_WA)}',
+        0, 640, 480, 'didascalia', X'DEADBEEF');
+    INSERT INTO message_media VALUES (4, 'Media/WhatsApp Video/VID-1.mp4', {len(VIDEO_WA)}, 'video/mp4', NULL, '{b64_sha256(b"altro")}',
+        12, 320, 240, NULL, X'DEADBEEF');
+    INSERT INTO message_media VALUES (5, NULL, {len(DOC_WA)}, 'application/pdf', 'doc.pdf', '{b64_sha256(DOC_WA)}', 0, 0, 0, NULL, NULL);
+    INSERT INTO message_media VALUES (8, 'Media/WhatsApp Audio/manca.opus', 10, 'audio/ogg', NULL, 'non-base64!', 3, NULL, NULL, NULL, NULL);
+    INSERT INTO message_media VALUES (9, 'Media/WhatsApp Stickers/doppio.webp', 5, 'image/webp', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO message_media VALUES (10, '../../etc/nome' || char(0), 5, 'video/mp4', 'rifiutato/con/barre', NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO message_media VALUES (11, '', 5, 'application/zip', 'x.zip', NULL, NULL, NULL, NULL, NULL, NULL);
+    CREATE TABLE call_log(_id INTEGER PRIMARY KEY, jid_row_id INT, from_me INT, call_id TEXT, transaction_id INT,
+        timestamp INT, video_call INT, duration INT, call_result INT, bytes_transferred INT, group_jid_row_id INT);
+    INSERT INTO call_log VALUES (1, 1, 1, 'C1', 0, {t + 10000}, 0, 65, 5, 1234, NULL);
+    INSERT INTO call_log VALUES (2, 4, 0, 'C2', 0, {t + 11000}, 1, 0, 2, 0, 2);
+    INSERT INTO call_log VALUES (3, 99, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CREATE TABLE group_participant_user(_id INTEGER PRIMARY KEY, group_jid_row_id INT, user_jid_row_id INT, rank INT, pending INT);
+    INSERT INTO group_participant_user VALUES (1, 2, 1, 1, 0);
+    INSERT INTO group_participant_user VALUES (2, 2, 4, 0, 0);
+    INSERT INTO group_participant_user VALUES (3, 2, 99, 0, 0);
+    """)
+
+
+def whatsapp_msgstore_vecchio(percorso: Path) -> Path:
+    t = 1_577_934_245_000
+    return sqlite(percorso, f"""
+    CREATE TABLE messages(_id INTEGER PRIMARY KEY, key_remote_jid TEXT, key_from_me INT, key_id TEXT, status INT,
+        data TEXT, timestamp INT, received_timestamp INT, media_wa_type INT, remote_resource TEXT, starred INT,
+        media_mime_type TEXT, media_size INT, media_name TEXT, media_hash TEXT, media_duration INT, media_caption TEXT);
+    INSERT INTO messages VALUES (1, '390000000001@s.whatsapp.net', 0, 'V1', 0, 'vecchio', {t}, {t}, 0, NULL, 0, NULL, 0, NULL, NULL, 0, NULL);
+    INSERT INTO messages VALUES (2, '120363000000000001@g.us', 0, 'V2', 0, NULL, {t}, 0, 1, '390000000004@s.whatsapp.net', 0,
+        'image/jpeg', {len(FOTO_WA)}, 'IMG-1.jpg', '{b64_sha256(FOTO_WA)}', 0, 'cap');
+    INSERT INTO messages VALUES (3, '120363000000000001@g.us', 1, 'V3', 5, NULL, {t}, 0, 7, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO messages VALUES (4, '390000000001@s.whatsapp.net', NULL, 'V4', 0, NULL, 0, 0, 2, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO messages VALUES (5, '390000000001@s.whatsapp.net', 1, 'V5', 0, NULL, {t}, 0, 3, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL);
+    CREATE TABLE chat_list(_id INTEGER PRIMARY KEY, key_remote_jid TEXT, subject TEXT, creation INT, sort_timestamp INT,
+        archived INT, unseen_msg_count INT);
+    INSERT INTO chat_list VALUES (1, '390000000001@s.whatsapp.net', NULL, 0, {t}, 0, 1);
+    INSERT INTO chat_list VALUES (2, '120363000000000001@g.us', 'Gruppo vecchio', {t}, {t}, 0, 0);
+    CREATE TABLE group_participants(_id INTEGER PRIMARY KEY, gjid TEXT, jid TEXT, admin INT, pending INT, sent_sender_key INT);
+    INSERT INTO group_participants VALUES (1, '120363000000000001@g.us', '390000000004@s.whatsapp.net', 1, 0, 0);
+    INSERT INTO group_participants VALUES (2, '120363000000000001@g.us', '', 0, 0, 0);
+    """)
+
+
+# TL di Telegram (little endian; stringhe con prefisso di lunghezza e riempimento a 4 byte)
+
+def tl_i32(n: int) -> bytes:
+    return struct.pack("<I", n & 0xFFFFFFFF)
+
+
+def tl_stringa(dati) -> bytes:
+    if isinstance(dati, str):
+        dati = dati.encode()
+    if len(dati) < 254:
+        grezzo = bytes([len(dati)]) + dati
+    else:
+        grezzo = b"\xfe" + len(dati).to_bytes(3, "little") + dati
+    return grezzo + b"\x00" * (-len(grezzo) % 4)
+
+
+def tl_peer(tipo: str, ident: int, vecchio: bool = False) -> bytes:
+    cons = {"utente": 0x59511722, "gruppo": 0x36C6019A, "canale": 0xA2A5371E}
+    cons_v = {"utente": 0x9DB1BC6D, "gruppo": 0xBAD0E5BB, "canale": 0xBDDDE532}
+    if vecchio:
+        return tl_i32(cons_v[tipo]) + tl_i32(ident)
+    return tl_i32(cons[tipo]) + struct.pack("<q", ident)
+
+
+def tl_messaggio(mid, data, testo="ciao", flags=0, mittente=None, peer=None, dopo_peer=b"", cons=0x38116EE0,
+                 vecchio=False):
+    """Un messaggio TL: costruttore, flags, id, from_id?, peer_id, <dopo_peer>, data, stringa."""
+    corpo = tl_i32(cons) + tl_i32(flags) + tl_i32(mid)
+    if mittente:
+        corpo += tl_peer(*mittente, vecchio=vecchio)
+    corpo += tl_peer(*(peer or ("utente", 1)), vecchio=vecchio) + dopo_peer + tl_i32(data)
+    if testo is not None:
+        corpo += tl_stringa(testo) + tl_i32(0)           # dopo il testo: campi non decodificati (qui un intero)
+    return corpo
+
+
+def telegram_cache4(percorso: Path) -> Path:
+    d = S_2020
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.unlink(missing_ok=True)
+    con = sqlite3.connect(percorso)
+    con.executescript("""
+    CREATE TABLE users(uid INTEGER PRIMARY KEY, name TEXT, status INTEGER, data BLOB);
+    CREATE TABLE chats(uid INTEGER PRIMARY KEY, name TEXT, data BLOB);
+    CREATE TABLE dialogs(did INTEGER PRIMARY KEY, date INTEGER, unread_count INTEGER, last_mid INTEGER, pinned INTEGER,
+        folder_id INTEGER, data BLOB);
+    CREATE TABLE messages_v2(mid INTEGER, uid INTEGER, read_state INTEGER, send_state INTEGER, date INTEGER, data BLOB,
+        out INTEGER, media INTEGER, reply_to_message_id INTEGER, forwards INTEGER);
+    """)
+    con.executemany("INSERT INTO users VALUES (?, ?, ?, NULL)", [
+        (1, "mario rossi;;;mrossi", 1), (2, "anna;;;", 0), (3, None, None), (4, "senza utente", 5)])
+    con.executemany("INSERT INTO chats VALUES (?, ?, NULL)", [
+        (10, "Gruppo TG"), (20, "Canale TG"), (30, "Gruppo senza dialogo"), (40, "Canale senza dialogo")])
+    con.executemany("INSERT INTO dialogs VALUES (?, ?, ?, ?, ?, ?, NULL)", [
+        (1, d, 2, 3, 1, 0), (-10, d + 5, 0, 5, 0, 1), (-1_000_000_000_020, d + 6, 1, 6, None, None)])
+    lunga = "x" * 300
+    righe = [
+        # 1 in uscita, con from_id (sé stessi) verso l'utente 1
+        (1, 1, 1, 1, d, tl_messaggio(1, d, "ciao mario", flags=0x2 | 0x100, mittente=("utente", 7), peer=("utente", 1)), 1, 0, None, 0),
+        # 2 in arrivo da un utente, privato, senza from_id
+        (2, 1, 0, 0, d + 1, tl_messaggio(2, d + 1, "ciao a te", flags=0, peer=("utente", 1)), 0, 0, None, 0),
+        # 3 gruppo, from_id utente 2, via bot (8 byte), stringa lunga (formato a 254)
+        (3, -10, 0, 0, d + 2, tl_messaggio(3, d + 2, lunga, flags=0x100 | 0x800, mittente=("utente", 2), peer=("gruppo", 10),
+                                         dopo_peer=b"\x00" * 8), 0, 1, None, 4),
+        # 4 risposta: la data va cercata
+        (4, 1, 0, 0, d + 3, tl_messaggio(4, d + 3, "risposta", flags=0x8 | 0x100, mittente=("utente", 1), peer=("utente", 1),
+                                       dopo_peer=tl_i32(0xAAAA) + tl_i32(77) + tl_i32(1)), 0, 0, 77, 0),
+        # 5 servizio
+        (5, -10, 0, 0, d + 4, tl_messaggio(5, d + 4, None, flags=0x100, mittente=("utente", 2), peer=("gruppo", 10),
+                                         cons=0x2B085862), 0, 0, None, 0),
+        # 6 id diverso da mid
+        (6, 1, 0, 0, d + 5, tl_messaggio(99, d + 5, "x", peer=("utente", 1)), 0, 0, None, 0),
+        # 7 costruttore sconosciuto
+        (7, 1, 0, 0, d + 6, tl_messaggio(7, d + 6, "x", peer=("utente", 1), cons=0x12345678), 0, 0, None, 0),
+        # 8 blob corto
+        (8, 1, 0, 0, d + 7, b"\x01\x02", None, None, None, None),
+        # 9 blob NULL
+        (9, 1, 0, 0, d + 8, None, 1, 0, None, 0),
+        # 10 UTF-8 non valido
+        (10, 1, 0, 0, d + 9, tl_messaggio(10, d + 9, b"\xff\xfe\xfd", peer=("utente", 1)), 0, 0, None, 0),
+        # 11 testo vuoto, peer a 32 bit (layer vecchi), canale
+        (11, -1_000_000_000_020, 0, 0, d + 10, tl_messaggio(11, d + 10, "", flags=0x100, mittente=("canale", 20),
+                                                           peer=("canale", 20), vecchio=True), 0, 0, None, 0),
+        # 12 data diversa da quella della colonna e nessuna corrispondenza
+        (12, 1, 0, 0, d + 11, tl_messaggio(12, d + 999, "x", flags=0x8, peer=("utente", 1)), 0, 0, None, 0),
+        # 13 from_id con costruttore peer sconosciuto
+        (13, 1, 0, 0, d + 12, tl_i32(0x38116EE0) + tl_i32(0x100) + tl_i32(13) + tl_i32(0x11111111) + b"\x00" * 16, 0, 0, None, 0),
+        # 14 troncato nel peer_id
+        (14, 1, 0, 0, d + 13, tl_i32(0x38116EE0) + tl_i32(0) + tl_i32(14) + tl_i32(0x59511722) + b"\x00\x00", 0, 0, None, 0),
+        # 15 peer_id sconosciuto
+        (15, 1, 0, 0, d + 14, tl_i32(0x38116EE0) + tl_i32(0) + tl_i32(15) + tl_i32(0x22222222) + b"\x00" * 16, 0, 0, None, 0),
+        # 16 data corretta ma la stringa è troncata (lunghezza oltre il blob)
+        (16, 1, 0, 0, d + 15, tl_i32(0x38116EE0) + tl_i32(0) + tl_i32(16) + tl_peer("utente", 1) + tl_i32(d + 15) + b"\xfd" + b"ab", 0, 0, None, 0),
+        # 18 con from_id valido ma senza peer_id (blob finito)
+        (18, 1, 0, 0, d + 17, tl_i32(0x38116EE0) + tl_i32(0x100) + tl_i32(18) + tl_peer("utente", 1), 0, 0, None, 0),
+        # 19 senza inoltro né risposta ma la data nel TL non è quella della colonna
+        (19, 1, 0, 0, d + 18, tl_messaggio(19, d + 777, "x", peer=("utente", 1)), 0, 0, None, 0),
+        # 17 con from_id di un utente sconosciuto a users, in uscita senza colonna out (flag del TL)
+        (17, 1, 0, 0, d + 16, tl_messaggio(17, d + 16, "da flag", flags=0x2 | 0x100, mittente=("utente", 555), peer=("utente", 1)), None, None, None, None),
+    ]
+    con.executemany("INSERT INTO messages_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", righe)
+    con.commit()
+    con.close()
+    return percorso
+
+
+def bugle_allegati(percorso: Path) -> Path:
+    """Google Messages con la tabella parts completa (uri, file_name, width, height): un caso per ogni ramo."""
+    return sqlite(percorso, f"""
+    CREATE TABLE participants(_id INTEGER PRIMARY KEY, normalized_destination TEXT, send_destination TEXT,
+                              display_destination TEXT, full_name TEXT);
+    INSERT INTO participants VALUES (1, '+390000000000', '+39 000 0000000', 'io', NULL);
+    INSERT INTO participants VALUES (2, '+390000000001', '+39 000 0000001', '000 0000001', 'Mario Rossi');
+    CREATE TABLE conversation_participants(_id INTEGER PRIMARY KEY, conversation_id INT, participant_id INT);
+    INSERT INTO conversation_participants VALUES (1, 100, 1);
+    INSERT INTO conversation_participants VALUES (2, 100, 2);
+    CREATE TABLE messages(_id INTEGER PRIMARY KEY, conversation_id INT, sender_id INT, self_id INT,
+                          sent_timestamp INT, received_timestamp INT, message_protocol INT, message_status INT,
+                          read INT, mms_subject TEXT, sender_send_destination TEXT);
+    INSERT INTO messages VALUES (1, 100, 2, 1, {MS_2020}, {MS_2020 + 100}, 1, 100, 1, NULL, NULL);
+    INSERT INTO messages VALUES (2, 100, 1, 1, {MS_2020 + 5000}, 0, 1, 1, 1, NULL, NULL);
+    CREATE TABLE parts(_id INTEGER PRIMARY KEY, message_id INT, text TEXT, content_type TEXT, uri TEXT,
+                       file_name TEXT, width INT, height INT);
+    INSERT INTO parts VALUES (1, 1, 'testo', 'text/plain', NULL, NULL, NULL, NULL);
+    INSERT INTO parts VALUES (2, 1, NULL, 'image/jpeg', 'file:///data/user/0/com.google.android.apps.messaging/app_parts/foto%201.jpg', NULL, 640, 480);
+    INSERT INTO parts VALUES (3, 1, NULL, 'image/png', 'content://com.google.android.apps.messaging.datamodel.MediaScratchFileProvider/scratch.png', NULL, 0, 'x');
+    INSERT INTO parts VALUES (4, 1, NULL, 'image/jpeg', 'content://mms/part/12', NULL, 10, 10);
+    INSERT INTO parts VALUES (5, 2, NULL, 'video/mp4', NULL, NULL, NULL, NULL);
+    INSERT INTO parts VALUES (6, 2, NULL, 'video/mp4', 'content://x/y', 'nome.mp4', NULL, NULL);
+    INSERT INTO parts VALUES (7, 999, NULL, 'audio/amr', 'file:///x/orfano.amr', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (8, 2, NULL, 'image/jpeg', 'file:///a/disco.jpg', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (9, 2, NULL, 'image/jpeg', 'file:///a/illeggibile.jpg', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (10, 2, NULL, 'image/jpeg', 'file:///a/doppio.jpg', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (11, 2, NULL, 'image/jpeg', 'file:///a/vicino.jpg', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (12, 2, NULL, 'image/jpeg', X'0102', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (13, 2, NULL, 'application/smil', '<smil/>', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (14, 2, NULL, 'image/jpeg', 'file:///a/..', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (15, 2, NULL, 'image/jpeg', 'content://mms/part/3', NULL, NULL, NULL);
+    INSERT INTO parts VALUES (16, 2, NULL, 'image/jpeg', 'content://mms/part/abc', NULL, NULL, NULL);
     """)

@@ -43,9 +43,14 @@ secondo la struttura di Android 5-9 e non è stato verificato su un'acquisizione
 compare in packages.xml (può restare nei dati d'uso).
 Nella V2 classe, pacchetto e classe radice del task, scorciatoia, canale di notifica e locus sono indici
 nella lista di stringhe del pacchetto dell'evento (non token di pacchetto).
-Protobuf non decodificato (dichiarato): configurazioni (`configurations`), contatori aggregati dello schermo
-(`interactive`, `keyguard_shown`...), azioni del chooser, eventi in attesa (`pending_events`) e uso globale dei
-pacchetti (`package_usage`) della V2, estensioni degli eventi (`interaction_extras`). Verificato su protobuf sintetici costruiti dalla definizione AOSP, non su un'acquisizione reale.
+Contatori e configurazioni (V1 e V2, numeri di campo verificati su un'acquisizione reale): i quattro contatori
+aggregati `interactive` (10), `non_interactive` (11), `keyguard_shown` (12), `keyguard_hidden` (13), ciascuno con
+numero di volte (campo 1) e tempo totale in ms (campo 2), un hit "Contatori schermo Android" per contatore e intervallo;
+le `configurations` (21): per ognuna ultimo uso, tempo attivo, numero di volte e attiva, un hit "Configurazioni uso
+Android". Il contenuto della configurazione (lingua, orientamento, dimensione dei caratteri...) NON si decodifica.
+Protobuf non decodificato (dichiarato): il contenuto di ogni configurazione, azioni del chooser, eventi in attesa
+(`pending_events`: assenti nell'acquisizione di collaudo e non verificabili) e uso globale dei pacchetti
+(`package_usage`) della V2, estensioni degli eventi (`interaction_extras`). Verificato su protobuf sintetici costruiti dalla definizione AOSP, non su un'acquisizione reale.
 """
 import sys
 from pathlib import Path
@@ -57,7 +62,7 @@ import parser_comune      # noqa: E402
 import protobuf_minimo as pb   # noqa: E402
 from casodb import Campo  # noqa: E402
 
-VERSIONE = "1.1"
+VERSIONE = "1.2"
 UTC = " - UTC (yyyy-mm-dd)"
 
 CAMPI_PACCHETTI = [
@@ -112,6 +117,33 @@ CAMPI_EVENTI = [
     Campo("Utente Android", "testo"),
     Campo("Formato", "testo", descrizione="protobuf V1 o protobuf V2"),
 ]
+
+CAMPI_CONTATORI = [
+    Campo("Contatore", "testo", ruolo="titolo", descrizione="Schermo interattivo / non interattivo / keyguard mostrato / nascosto"),
+    Campo("Numero di volte", "intero", ruolo="conteggio", descrizione="count"),
+    Campo("Tempo totale (ms)", "intero", descrizione="time_ms: tempo totale nello stato nell'intervallo"),
+    Campo("Intervallo", "testo", descrizione="daily / weekly / monthly / yearly"),
+    Campo("Inizio intervallo" + UTC, "data", ruolo="data_evento"),
+    Campo("Fine intervallo" + UTC, "data"),
+    Campo("Utente Android", "testo"),
+    Campo("Formato", "testo", descrizione="protobuf V1 o protobuf V2"),
+]
+
+CAMPI_CONFIGURAZIONI = [
+    Campo("Ultimo uso" + UTC, "data", ruolo="data_evento", descrizione="last_time_active_ms"),
+    Campo("Tempo attivo (ms)", "intero", descrizione="total_time_active_ms"),
+    Campo("Numero di volte", "intero", ruolo="conteggio", descrizione="count"),
+    Campo("Attiva", "testo", descrizione="la configurazione era in uso a fine intervallo"),
+    Campo("Configurazione (byte)", "intero", descrizione="dimensione del blocco della configurazione, non decodificato"),
+    Campo("Intervallo", "testo"),
+    Campo("Inizio intervallo" + UTC, "data"),
+    Campo("Utente Android", "testo"),
+    Campo("Formato", "testo"),
+]
+
+# contatori aggregati dell'intervallo: numero di campo -> nome (usagestatsservice.proto, V1 e V2)
+CONTATORI = {10: "Schermo interattivo", 11: "Schermo non interattivo", 12: "Keyguard mostrato", 13: "Keyguard nascosto"}
+CONFIGURAZIONI = 21
 
 # Codici di android.app.usage.UsageEvents.Event (AOSP, MAX_EVENT_TYPE = 31).
 EVENTI = {
@@ -399,11 +431,36 @@ def decodifica_intervallo(dati, mappe=None):
     return formato, fine, pacchetti, eventi, ignoti
 
 
+def decodifica_contatori(dati):
+    """I contatori dello schermo e le configurazioni di un file usagestats protobuf (V1 e V2 hanno gli stessi numeri).
+
+    Restituisce (contatori, configurazioni): `contatori` è una lista di (nome, numero di volte, tempo ms) nell'ordine
+    dei campi 10-13; `configurazioni` una lista di dizionari con ultimo, attivo, volte, attiva, byte. Tempi in ms dall'inizio
+    dell'intervallo (`ultimo`) o durate (`attivo`, tempo). Solleva pb.ErroreProtobuf."""
+    sg = pb.con_segno
+    contatori, configurazioni = [], []
+    for numero, tipo, valore in pb.campi(dati):
+        if tipo != pb.LUNGO or numero not in CONTATORI and numero != CONFIGURAZIONI:
+            continue
+        m = {n: v for n, _t, v in pb.campi(valore)}
+        if numero == CONFIGURAZIONI:
+            configurazioni.append({
+                "ultimo": sg(m[2]) if isinstance(m.get(2), int) else None,
+                "attivo": sg(m[3]) if isinstance(m.get(3), int) else None,
+                "volte": sg(m[4], 32) if isinstance(m.get(4), int) else None,
+                "attiva": bool(m[5]) if isinstance(m.get(5), int) else None,
+                "byte": len(m[1]) if isinstance(m.get(1), bytes) else None})
+        else:
+            contatori.append((CONTATORI[numero], sg(m[1], 32) if isinstance(m.get(1), int) else None,
+                              sg(m[2]) if isinstance(m.get(2), int) else None))
+    return contatori, configurazioni
+
+
 def _istante(inizio, offset):
     return None if offset is None else android.ms(inizio + offset)
 
 
-def _uso_protobuf(percorso, caso, es, sid, tipo_uso, tipo_ev, inizio):
+def _uso_protobuf(percorso, caso, es, sid, tipo_uso, tipo_ev, inizio, tipo_contatori, tipo_config):
     if percorso.stat().st_size > USAGESTATS_MAX:
         raise android.ErroreFormato(f"{percorso.name}: file usagestats troppo grande")
     mappe = None
@@ -425,6 +482,21 @@ def _uso_protobuf(percorso, caso, es, sid, tipo_uso, tipo_ev, inizio):
                   sorgente_id=sid, dove=percorso.name)
     intervallo, utente = percorso.parent.name, _utente(percorso)
     n = 0
+    contatori, configurazioni = decodifica_contatori(percorso.read_bytes())
+    for nome, volte, tempo in contatori:
+        valori = {"Contatore": nome, "Numero di volte": volte, "Tempo totale (ms)": tempo, "Intervallo": intervallo,
+                  "Inizio intervallo" + UTC: android.ms(inizio), "Fine intervallo" + UTC: _istante(inizio, fine),
+                  "Utente Android": utente, "Formato": etichetta}
+        es.hit(tipo_contatori, valori, sid, posizione="membro", valore_posizione=f"{intervallo}/{percorso.name}: {nome}")
+        n += 1
+    for numero, c in enumerate(configurazioni):
+        valori = {"Ultimo uso" + UTC: _istante(inizio, c["ultimo"]), "Tempo attivo (ms)": c["attivo"],
+                  "Numero di volte": c["volte"], "Attiva": None if c["attiva"] is None else ("sì" if c["attiva"] else "no"),
+                  "Configurazione (byte)": c["byte"], "Intervallo": intervallo,
+                  "Inizio intervallo" + UTC: android.ms(inizio), "Utente Android": utente, "Formato": etichetta}
+        es.hit(tipo_config, valori, sid, posizione="membro",
+               valore_posizione=f"{intervallo}/{percorso.name}: configurazione {numero}", scostamento=numero)
+        n += 1
     for p in pacchetti:
         valori = {
             "Application Name": p["nome"], "Ultimo uso" + UTC: _istante(inizio, p["ultimo"]),
@@ -466,6 +538,10 @@ def elabora(caso, es, file, args):
                                 descrizione="Statistiche d'uso per app e intervallo (usagestats XML e protobuf V1/V2)")
     t_ev = caso.definisci_tipo("Eventi uso app Android", "Nostri", CAMPI_EVENTI, parser="app-android",
                                descrizione="Eventi di UsageEvents (usagestats protobuf V1/V2): primo piano, schermo...")
+    t_cont = caso.definisci_tipo("Contatori schermo Android", "Nostri", CAMPI_CONTATORI, parser="app-android",
+                                 descrizione="Contatori aggregati dello schermo e del keyguard per intervallo (usagestats protobuf)")
+    t_conf = caso.definisci_tipo("Configurazioni uso Android", "Nostri", CAMPI_CONFIGURAZIONI, parser="app-android",
+                                 descrizione="Configurazioni del dispositivo registrate da usagestats (tempi e conteggi; contenuto non decodificato)")
     visti: set[str] = set()
     ordinati = sorted(file, key=lambda p: (p.name != "packages.xml", str(p)))     # packages.xml prima della lista
     for percorso in ordinati:
@@ -493,7 +569,7 @@ def elabora(caso, es, file, args):
                 if testa[:4] == android.FIRMA_ABX or testa.lstrip()[:1] == b"<":
                     _uso_xml(percorso, caso, es, sid, t_uso, inizio)
                 else:
-                    _uso_protobuf(percorso, caso, es, sid, t_uso, t_ev, inizio)
+                    _uso_protobuf(percorso, caso, es, sid, t_uso, t_ev, inizio, t_cont, t_conf)
         except casodb.ErroreCaso:
             raise
         except android.ErroreFormato as e:

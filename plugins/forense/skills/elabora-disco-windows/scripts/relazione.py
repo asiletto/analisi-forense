@@ -58,7 +58,8 @@ TIPI_SISTEMA = {                       # tipi che identificano il sistema
     "Linux": ["OS Information", "Gruppi locali Linux", "Journal di systemd", "Attività pacchetti", "Politica cron"],
     "macOS": ["Cronologia shell macOS"],
     "Android": ["Messaggi Android", "Registro chiamate Android", "Uso app Android", "Eventi uso app Android", "Contatti Android",
-                "Dispositivi Bluetooth Android", "Impostazioni Android", "Allegati MMS Android"],
+                "Dispositivi Bluetooth Android", "Impostazioni Android", "Allegati MMS Android", "Allegati Google Messages",
+                "Messaggi WhatsApp", "Messaggi Telegram", "App di messaggistica Android"],
 }
 FS_SISTEMA = (("ntfs", "Windows"), ("ext", "Linux"), ("apfs", "macOS"), ("hfs", "macOS"))
 TUTTI = {"Windows", "Linux", "macOS", "Android"}
@@ -150,7 +151,9 @@ SCHEDE = [   # id, titolo, modo, tipi, colonne, colonna di ordinamento, sistemi
          tipi=["Prefetch Files - Windows 8/10/11", "Shim Cache", "UserAssist", "BAM/DAM - Esecuzioni", "Amcache - Applicazioni",
                "Windows Event Logs", "SRUM - Uso delle applicazioni", "Journal USN", "Bash History", "Cronologia shell",
                "Cronologia shell macOS", "Journal di systemd", "Messaggi Android", "Registro chiamate Android", "Contatti Android",
-               "Uso app Android", "Eventi uso app Android", "Allegati MMS Android"]),
+               "Uso app Android", "Eventi uso app Android", "Allegati MMS Android", "Allegati Google Messages",
+               "Messaggi WhatsApp", "Chat WhatsApp", "Chiamate WhatsApp", "Allegati WhatsApp", "Messaggi Telegram",
+               "Dialoghi Telegram", "App di messaggistica Android", "Contatori schermo Android"]),
 ]
 
 

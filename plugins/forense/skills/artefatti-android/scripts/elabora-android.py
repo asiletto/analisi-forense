@@ -16,7 +16,7 @@ Ingresso
   scrivere l'archivio su disco. Si scrivono in `CASO/estratti/A1/<percorso>` SOLO i file che servono ai parser e
   il cui contenuto torna: database SQLite (firma `SQLite format 3`) e i loro WAL (firma WAL), XML di Android
   (testo senza NUL o ABX), usagestats e `mappings` in protobuf (struttura decodificabile per intero), file di testo (`build.prop`, `packages.list`, `bt_config.conf`). Tutto il resto (APK, `.so`,
-  `.dex`, eseguibili, media, cache, allegati MMS) NON si scrive mai: si registrano percorso, dimensione, date, hash
+  `.dex`, eseguibili, media, cache, allegati MMS, media di WhatsApp) NON si scrive mai: si registrano percorso, dimensione, date, hash
   (MD5, SHA-1, SHA-256 calcolati mentre il file scorre) e collegamento simbolico.
 
 Protezioni (stessa politica di `archivi`/`lib/archivio.py`): nomi con `..` o assoluti scartati e contati; limite al
@@ -65,7 +65,7 @@ CAP_TESTA = 64 << 10           # byte guardati per decidere se un file è testo
 CAP_USAGESTATS = 128 << 20     # byte: un file usagestats (XML o protobuf) più grande non si scrive
 
 NOMI_SQLITE = {"mmssms.db", "bugle_db", "calllog.db", "contacts2.db", "accounts_ce.db", "accounts_de.db",
-               "history", "web data", "favicons", "top sites", "shortcuts", "network action predictor", "cookies",
+               "msgstore.db", "wa.db", "cache4.db", "history", "web data", "favicons", "top sites", "shortcuts", "network action predictor", "cookies",
                "places.sqlite", "cookies.sqlite", "formhistory.sqlite", "favicons.sqlite"}
 NOMI_XML = {"packages.xml", "wificonfigstore.xml", "settings_global.xml", "settings_secure.xml",
             "settings_system.xml"}
@@ -291,10 +291,19 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
             tmp.unlink(missing_ok=True)       # archivio troncato a metà di un file: nessun file parziale
 
 
+def e_allegato(nome: str) -> bool:
+    """Un file che i database delle app citano come allegato: gli MMS (`app_parts/`), i media di WhatsApp
+    (`Android/media/com.whatsapp*/` o `WhatsApp/`) e le cartelle `files/` e `cache/` di Google Messages."""
+    n = "/" + nome.lower()
+    return ("/app_parts/" in n or "/android/media/com.whatsapp" in n or "/whatsapp/media/" in n
+            or "/com.google.android.apps.messaging/files/" in n or "/com.google.android.apps.messaging/cache/" in n)
+
+
 def firma_allegato(nome: str, testa: bytes) -> str | None:
-    """Gli allegati MMS (`app_parts/`) non si scrivono mai: del file si tiene il tipo dedotto dalla firma, calcolato
-    sul primo blocco mentre scorre in flusso (colonna `tipo_rilevato` di `sorgente`, letta da `messaggi.py`)."""
-    return android.tipo_da_firma(testa) if "/app_parts/" in "/" + nome and testa else None
+    """Gli allegati (MMS, Google Messages, WhatsApp) non si scrivono mai: del file si tiene il tipo dedotto dalla firma,
+    calcolato sul primo blocco mentre scorre in flusso (colonna `tipo_rilevato` di `sorgente`, letta dai parser dei
+    messaggi)."""
+    return android.tipo_da_firma(testa) if e_allegato(nome) and testa else None
 
 
 def riga_sorgente(nome, padre, dimensione, mtime, hashes, link=None, firma=None):
@@ -499,7 +508,7 @@ def da_cartella(caso, es, sorgente: Path, padre: int, regex, stato: Stato, args)
             st = p.stat()
             h = _hash_nuovi(args.senza_hash)
             testa = b""
-            legge = bool(h) or "/app_parts/" in "/" + nome         # senza hash, solo gli allegati (primo blocco)
+            legge = bool(h) or e_allegato(nome)            # senza hash, solo gli allegati (primo blocco)
             try:
                 if legge:
                     with open(p, "rb") as f:

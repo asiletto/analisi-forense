@@ -81,7 +81,7 @@ class ProvaUsagestats(unittest.TestCase):
             for _ in range(2):                                              # il rilancio non crea doppioni
                 riep = S.esegui(A, caso, base / "ing")
                 self.assertEqual((riep["codice"], riep["n_errori"]), (0, 0))
-                self.assertEqual(riep["n_hit"], (2 + 4) + (3 + 4) + (3 + 4))
+                self.assertEqual(riep["n_hit"], (2 + 4 + 2) + (3 + 4 + 3) + (3 + 4 + 3))
             uso = S.hit(caso, "Uso app Android")
             ev = S.hit(caso, "Eventi uso app Android")
             # --- V1
@@ -138,6 +138,21 @@ class ProvaUsagestats(unittest.TestCase):
             self.assertEqual(len([e for e in ev if e["Utente Android"] == "10"]), 4)
             msg = " | ".join(m for _t, m in S.problemi(caso))
             self.assertIn("senza file mappings", msg)
+            # --- contatori dello schermo e configurazioni (V1: un contatore e una configurazione senza dati)
+            cont = S.hit(caso, "Contatori schermo Android")
+            self.assertEqual(len(cont), 1 + 2 * 2)
+            v1c = [c for c in cont if c["Formato"] == "protobuf V1"]
+            self.assertEqual((v1c[0]["Contatore"], v1c[0]["Numero di volte"], v1c[0]["Tempo totale (ms)"],
+                              v1c[0]["Intervallo"]), ("Schermo interattivo", 2, 5, "daily"))
+            v2c = [c for c in cont if c["Formato"] == "protobuf V2" and c["Utente Android"] == "0"]
+            self.assertEqual([(c["Contatore"], c["Numero di volte"], c.get("Tempo totale (ms)")) for c in v2c],
+                             [("Keyguard mostrato", 3, 7000), ("Schermo interattivo", 2, None)])
+            conf = S.hit(caso, "Configurazioni uso Android")
+            self.assertEqual(len(conf), 3)
+            self.assertEqual((conf[0]["Tempo attivo (ms)"] if "Tempo attivo (ms)" in conf[0] else None), None)
+            v2k = [c for c in conf if c["Formato"] == "protobuf V2" and c["Utente Android"] == "0"][0]
+            self.assertEqual((v2k["Ultimo uso" + UTC], v2k["Tempo attivo (ms)"], v2k["Numero di volte"], v2k["Attiva"],
+                              v2k["Configurazione (byte)"]), ("2020-01-02T03:04:07.000000Z", 9000, 4, "sì", 3))
             self.assertIn("riferimenti a stringhe non risolti", msg)          # V1 e V2 con mappings
             # nessun contenuto: i protobuf non sono stati copiati altrove
             self.assertEqual(sorted(p.name for p in (base / "caso").rglob("*") if p.name.endswith(INIZIO)), [])
@@ -154,7 +169,7 @@ class ProvaUsagestats(unittest.TestCase):
             S.scrivi(us / "mappings", b"\x00\x01")                                    # mappings illeggibile
             riep = S.esegui(A, caso, base / "ing")
             self.assertEqual(riep["n_errori"], 2)
-            self.assertEqual(riep["n_hit"], 3 + 4)
+            self.assertEqual(riep["n_hit"], 3 + 4 + 3)
             msg = " | ".join(m for _t, m in S.problemi(caso))
             self.assertIn("protobuf usagestats non valido", msg)
             self.assertIn("mappings illeggibile", msg)

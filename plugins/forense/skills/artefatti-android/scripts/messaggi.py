@@ -29,8 +29,16 @@ a `databases/` e, se manca, (2) nel registro dei file dell'acquisizione (`sorgen
 già calcolato dimensione, hash e firma mentre l'archivio scorreva, senza scrivere il file). Il file letto in (1) si
 legge in flusso e non si copia. Se il file non c'è l'hit porta solo i metadati (Presente: no). MAI il contenuto.
 
-Limiti: il contenuto degli allegati MMS non si legge (solo tipo, dimensione, hash e firma). Le parti di Google Messages
-(`bugle_db`) restano nel solo elenco dei tipi MIME del messaggio. Gli RCS vivono in Google Messages
+Allegati di Google Messages: per ogni parte di `parts` che non è testo né SMIL si scrive un hit "Allegati Google
+Messages" (nostro): tipo MIME, nome (ultima parte dell'URI `uri`, o `file_name` se c'è), URI, dimensioni in pixel e,
+se il file è nell'acquisizione, dimensione, hash e firma. Il file si cerca per nome tra i file dello stesso pacchetto
+(`app_parts`, `files`, cache): prima su disco accanto al database (`app_parts`, letto in flusso), poi nel registro
+dell'acquisizione (`lib/android.py: IndiceFile`, hash già calcolati da `elabora-android.py` mentre il TAR scorreva).
+Un URI `content://mms/part/N` è una parte MMS del provider di sistema: si collega alla parte `N` di `mmssms.db`
+(letta prima, nella stessa esecuzione) e ne prende hash e firma già trovati per l'allegato MMS; se `mmssms.db` non
+c'è o la parte non ha il file, Presente = no. Ambiguo (due file con lo stesso nome) = non presente. Mai il contenuto.
+
+Limiti: il contenuto degli allegati non si legge (solo tipo, dimensione, hash e firma). Gli RCS vivono in Google Messages
 (protocollo diverso da SMS/MMS): sono letti come messaggi di Google Messages, con il protocollo riportato.
 La direzione dei messaggi di Google Messages si ricava dal mittente (`sender_id` = `self_id`) e, se manca, dallo
 stato; se non è determinabile resta "non determinata".
@@ -39,6 +47,7 @@ import hashlib
 import posixpath
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import android            # noqa: E402
@@ -46,7 +55,7 @@ import casodb             # noqa: E402
 import parser_comune      # noqa: E402
 from casodb import Campo  # noqa: E402
 
-VERSIONE = "1.1"
+VERSIONE = "1.2"
 UTC = " - UTC (yyyy-mm-dd)"
 
 CAMPI = [
@@ -90,6 +99,28 @@ CAMPI_ALLEGATI = [
 
 _SMS_TIPO = {1: "Ricevuto", 2: "Inviato", 3: "Bozza", 4: "In uscita", 5: "Fallito", 6: "In coda"}
 _MMS_BOX = {1: "Ricevuto", 2: "Inviato", 3: "Bozza", 4: "In uscita"}
+CAMPI_ALLEGATI_BUGLE = [
+    Campo("Tipo MIME", "testo", descrizione="content_type dichiarato dalla parte"),
+    Campo("Nome file", "testo", ruolo="nome_file", descrizione="file_name o ultima parte dell'URI"),
+    Campo("URI", "testo", ruolo="percorso", descrizione="uri della parte (content:// o file://)"),
+    Campo("Larghezza (px)", "intero"),
+    Campo("Altezza (px)", "intero"),
+    Campo("Dimensione (byte)", "intero", ruolo="dimensione", descrizione="del file nell'acquisizione, se presente"),
+    Campo("SHA-256", "testo", ruolo="hash"),
+    Campo("MD5", "testo", ruolo="hash"),
+    Campo("SHA-1", "testo", ruolo="hash"),
+    Campo("Presente nell'acquisizione", "testo", descrizione="sì se un file con quel nome è nell'acquisizione"),
+    Campo("Tipo dalla firma", "testo", descrizione="tipo MIME dedotto dai primi byte del file"),
+    Campo("Coerente con il tipo dichiarato", "testo", descrizione="sì/no; vuoto se manca uno dei due tipi"),
+    Campo("Fonte del file", "testo", in_impronta=False),
+    Campo("Indirizzo", "testo", descrizione="altra parte del messaggio"),
+    Campo("Direzione", "testo"),
+    Campo("Data/Ora" + UTC, "data", ruolo="data_evento", descrizione="data del messaggio (ricezione o invio)"),
+    Campo("Conversazione", "testo"),
+    Campo("Messaggio", "intero", descrizione="messages._id (parts.message_id)"),
+    Campo("Parte", "intero", descrizione="parts._id"),
+]
+
 _BUGLE_PROTO = {0: "SMS", 1: "MMS", 2: "MMS (notifica push)"}
 _ADDR_FROM, _ADDR_TO = 137, 151
 
@@ -156,6 +187,9 @@ def _dal_registro(caso, sid_db, base):
             "firma": riga["tipo_rilevato"], "fonte": "registro dell'acquisizione (hash calcolati in flusso)"}
 
 
+_PARTI_MMS: dict[int, dict] = {}        # part._id di mmssms.db -> dati del file (per gli URI content://mms/part/N)
+
+
 def _dati_file_allegato(caso, es, percorso_db, sid_db, dati):
     """Dimensione, hash e firma del file di un allegato, o None se non è nell'acquisizione."""
     base = _nome_base(dati)
@@ -173,6 +207,8 @@ def _dati_file_allegato(caso, es, percorso_db, sid_db, dati):
 
 
 def _hit_allegato(es, tipo, sid, parte, file, pdu, indirizzo, direzione):
+    if file and isinstance(parte["_id"], int):
+        _PARTI_MMS[parte["_id"]] = file
     nome = parte["name"] or parte["cl"] or parte["fn"]
     firma = file["firma"] if file else None
     dichiarato = (parte["ct"] or "").lower()
@@ -194,7 +230,46 @@ def _hit_allegato(es, tipo, sid, parte, file, pdu, indirizzo, direzione):
            scostamento=parte["_id"] if isinstance(parte["_id"], int) else None)
 
 
-def _telephony(db, caso, es, sid, tipo, percorso, tipo_allegati):
+def _coerente(firma, dichiarato):
+    dichiarato = (dichiarato or "").lower()
+    if not (firma and dichiarato):
+        return None
+    return "sì" if firma == dichiarato or firma.split("/")[0] == dichiarato.split("/")[0] else "no"
+
+
+def _nome_da_uri(uri):
+    """L'ultima parte del percorso di un URI (decodificata), o None. Solo il nome, mai il percorso."""
+    if not isinstance(uri, str) or "\x00" in uri:
+        return None
+    return _nome_base(unquote(urlparse(uri).path))
+
+
+def _file_bugle(caso, es, sid, indice, radice, percorso_db, uri, nome):
+    """Dimensione, hash e firma del file di una parte di Google Messages, o None.
+
+    `content://mms/part/N`: la parte N del provider di sistema, già letta da `_telephony` (se `mmssms.db` c'era).
+    Gli altri URI: su disco (`app_parts` accanto al database), poi nel registro per nome."""
+    if isinstance(uri, str) and uri.startswith("content://mms/part/"):
+        try:
+            file = _PARTI_MMS.get(int(uri.rsplit("/", 1)[-1]))
+        except ValueError:
+            return None
+        return dict(file, fonte="parte MMS del provider di sistema (" + file["fonte"] + ")") if file else None
+    if nome is None or not isinstance(uri, str):
+        return None
+    candidato = Path(percorso_db).parent.parent / "app_parts" / nome
+    if candidato.is_file() and not candidato.is_symlink():
+        try:
+            return _leggi_file(candidato)
+        except OSError as e:
+            es.errore("allegato non leggibile", sorgente_id=sid, dove=nome, eccezione=e)
+            return {"dimensione": None, "md5": None, "sha1": None, "sha256": None, "firma": None,
+                    "fonte": "file presente ma non leggibile"}
+    riga = indice.cerca(nome, radice)
+    return android.IndiceFile.dati(riga) if riga is not None else None
+
+
+def _telephony(db, caso, es, sid, tipo, percorso, tipo_allegati, *_resto):
     n = 0
     for r in db.leggi("sms", ["_id", "thread_id", "address", "date", "date_sent", "read", "status", "type",
                               "subject", "body"], ordine="_id"):
@@ -255,7 +330,11 @@ def _telephony(db, caso, es, sid, tipo, percorso, tipo_allegati):
     return n
 
 
-def _bugle(db, caso, es, sid, tipo, *_resto):
+def _bugle(db, caso, es, sid, tipo, percorso, _tipo_mms, tipo_allegati):
+    radice_db = caso.db.execute("SELECT percorso FROM sorgente WHERE sorgente_id = ?", (sid,)).fetchone()["percorso"]
+    radice = posixpath.dirname(posixpath.dirname(radice_db.replace("\\", "/"))) if radice_db else None
+    indice = android.IndiceFile(caso, ["/com.google.android.apps.messaging/"])
+    parti_file: dict[int, list[dict]] = {}
     partecipanti = {}
     for p in db.leggi("participants", ["_id", "normalized_destination", "send_destination", "display_destination",
                                        "full_name"]):
@@ -266,7 +345,8 @@ def _bugle(db, caso, es, sid, tipo, *_resto):
         per_conv.setdefault(cp["conversation_id"], []).append(cp["participant_id"])
     testi: dict[int, list[str]] = {}
     allegati: dict[int, list[str]] = {}
-    for p in db.leggi("parts", ["message_id", "text", "content_type"], ordine="_id"):
+    for p in db.leggi("parts", ["_id", "message_id", "text", "content_type", "uri", "file_name", "width", "height"],
+                      ordine="_id"):
         if p["message_id"] is None:
             continue
         ct = (p["content_type"] or "").lower()
@@ -274,6 +354,7 @@ def _bugle(db, caso, es, sid, tipo, *_resto):
             testi.setdefault(p["message_id"], []).append(p["text"])
         elif ct and ct not in ("text/plain", "application/smil"):
             allegati.setdefault(p["message_id"], []).append(p["content_type"])
+            parti_file.setdefault(p["message_id"], []).append(p)
     n = 0
     for r in db.leggi("messages", ["_id", "conversation_id", "sender_id", "self_id", "sent_timestamp",
                                    "received_timestamp", "message_protocol", "message_status", "read",
@@ -310,14 +391,48 @@ def _bugle(db, caso, es, sid, tipo, *_resto):
         es.hit(tipo, valori, sid, posizione="tabella_riga", valore_posizione=f"messages(_id: {r['_id']})",
                scostamento=r["_id"] if isinstance(r["_id"], int) else None)
         n += 1
+        for p in parti_file.pop(r["_id"], []):
+            n += _hit_allegato_bugle(caso, es, sid, tipo_allegati, p, indice, radice, percorso,
+                                     valori["Indirizzo"], direzione, valori["Data/Ora" + UTC], r["conversation_id"])
+    for orfane in parti_file.values():                  # parti il cui messaggio non c'è più
+        for p in orfane:
+            n += _hit_allegato_bugle(caso, es, sid, tipo_allegati, p, indice, radice, percorso, None, None, None, None)
     return n
 
 
+def _hit_allegato_bugle(caso, es, sid, tipo, p, indice, radice, percorso, indirizzo, direzione, data, conversazione):
+    uri = p["uri"] if isinstance(p["uri"], str) else None
+    nome = p["file_name"] or _nome_da_uri(uri)
+    file = _file_bugle(caso, es, sid, indice, radice, percorso, uri, _nome_base(nome) if nome else None)
+    firma = file["firma"] if file else None
+    valori = {
+        "Tipo MIME": p["content_type"], "Nome file": nome, "URI": uri, "Larghezza (px)": _px(p["width"]),
+        "Altezza (px)": _px(p["height"]), "Dimensione (byte)": file["dimensione"] if file else None,
+        "SHA-256": file["sha256"] if file else None, "MD5": file["md5"] if file else None,
+        "SHA-1": file["sha1"] if file else None, "Presente nell'acquisizione": "sì" if file else "no",
+        "Tipo dalla firma": firma, "Coerente con il tipo dichiarato": _coerente(firma, p["content_type"]),
+        "Fonte del file": file["fonte"] if file else None, "Indirizzo": indirizzo, "Direzione": direzione,
+        "Data/Ora" + UTC: data, "Conversazione": conversazione, "Messaggio": p["message_id"], "Parte": p["_id"],
+    }
+    es.hit(tipo, valori, sid, posizione="tabella_riga", valore_posizione=f"parts(_id: {p['_id']})",
+           scostamento=p["_id"] if isinstance(p["_id"], int) else None)
+    return 1
+
+
+def _px(n):
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+
+
 def elabora(caso, es, file, args):
+    _PARTI_MMS.clear()
+    file = sorted(file, key=lambda p: (p.name.lower() != "mmssms.db", str(p)))        # prima il provider di sistema
     tipo = caso.definisci_tipo("Messaggi Android", "Nostri", CAMPI, parser="messaggi-android",
                                descrizione="SMS/MMS del provider di sistema e messaggi di Google Messages")
     tipo_allegati = caso.definisci_tipo("Allegati MMS Android", "Nostri", CAMPI_ALLEGATI, parser="messaggi-android",
                                         descrizione="Allegati degli MMS: tipo, nome, dimensione e hash del file in app_parts")
+    tipo_allegati_bugle = caso.definisci_tipo(
+        "Allegati Google Messages", "Nostri", CAMPI_ALLEGATI_BUGLE, parser="messaggi-android",
+        descrizione="Allegati di Google Messages (bugle_db, tabella parts): tipo, nome, URI e, se nel file, dimensione e hash")
     for percorso in file:
         nome = percorso.name.lower()
         if nome == "mmssms.db":
@@ -332,7 +447,7 @@ def elabora(caso, es, file, args):
             with android.Database(percorso, caso, es, sid) as db:
                 if lettore is _telephony and not ({"sms", "pdu"} & db.tabelle()):
                     es.avviso("mmssms.db senza tabelle sms/pdu: schema non riconosciuto", sorgente_id=sid, dove=percorso.name)
-                lettore(db, caso, es, sid, tipo, percorso, tipo_allegati)
+                lettore(db, caso, es, sid, tipo, percorso, tipo_allegati, tipo_allegati_bugle)
         except casodb.ErroreCaso:
             raise
         except android.ErroreFormato as e:

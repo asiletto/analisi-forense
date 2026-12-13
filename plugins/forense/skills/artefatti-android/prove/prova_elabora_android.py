@@ -128,6 +128,9 @@ class ProvaFunzioni(unittest.TestCase):
         self.assertFalse(E.e_protobuf(b"ABX\x00"))
         self.assertEqual(E.firma_allegato("data/data/x/app_parts/PART_1", b"\xff\xd8\xff\xe0"), "image/jpeg")
         self.assertIsNone(E.firma_allegato("data/data/x/files/PART_1", b"\xff\xd8\xff\xe0"))
+        for nome in ("data/media/0/Android/media/com.whatsapp/WhatsApp/Media/a.jpg", "sdcard/WhatsApp/Media/a.jpg",
+                     "data/data/com.google.android.apps.messaging/files/a", "data/data/com.google.android.apps.messaging/cache/a"):
+            self.assertEqual(E.firma_allegato(nome, b"\xff\xd8\xff\xe0"), "image/jpeg", nome)
         self.assertIsNone(E.firma_allegato("data/data/x/app_parts/PART_1", b""))
         self.assertTrue(E.blocco_valido("testo", b"ro.a=b\n"))
         self.assertFalse(E.blocco_valido("testo", b"\x00\x01"))
@@ -155,10 +158,15 @@ class ProvaFunzioni(unittest.TestCase):
             "data/data/org.mozilla.firefox_beta/files/places.sqlite": "sqlite",
             "data/system_ce/0/usagestats/daily/123": "usagestats",
             "user/10/com.android.providers.telephony/databases/mmssms.db": "sqlite",
+            "data/data/com.whatsapp/databases/msgstore.db": "sqlite",
+            "data/user/0/com.whatsapp.w4b/databases/wa.db-wal": "wal",
+            "data/data/org.telegram.messenger/files/cache4.db": "sqlite",
+            "data/data/org.telegram.messenger.web/files/cache4.db-wal": "wal",
         }
         for nome, cat in casi.items():
             self.assertEqual(E.categoria_di(nome, regex), cat, nome)
-        for nome in ("data/app/x/base.apk", "data/data/com.brave.browser/app_chrome/Default/History",
+        for nome in ("data/data/org.thoughtcrime.securesms/databases/signal.db",        # SQLCipher: mai estratto
+                     "data/data/com.whatsapp/databases/msgstore.db.crypt14", "data/app/x/base.apk", "data/data/com.brave.browser/app_chrome/Default/History",
                      "data/data/com.android.chrome/app_chrome/Default/Login Data", "data/misc/wifi/WifiConfigStoreSoftAp.xml",
                      "data/data/com.android.chrome/shared_prefs/x.xml"):
             self.assertIsNone(E.categoria_di(nome, regex), nome)
@@ -168,9 +176,13 @@ class ProvaFunzioni(unittest.TestCase):
         # ogni modello dei parser Android è coperto da una categoria estraibile
         for m in E.modelli_ingresso():
             esempio = m.replace("**/", "data/").replace("*", "0").replace("{,-wal}", "")
+            esempio = esempio.replace("{,.w4b}", "").replace("{msgstore,wa}", "msgstore").replace("{,.web}", "")
             esempio = esempio.replace("{calllog,contacts2}", "calllog").replace("{global,secure,system}", "global")
             esempio = esempio.replace("{places,cookies,formhistory,favicons}", "places").replace("{databases,files}", "files")
             esempio = esempio.replace("{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}", "History")
+            if m.endswith("/signal.db"):             # presente nei modelli (parte il parser), ma non si estrae
+                self.assertIsNone(E.categoria_di(esempio, regex))
+                continue
             self.assertIsNotNone(E.categoria_di(esempio, regex), (m, esempio))
 
     def test_contatore(self):
@@ -194,10 +206,10 @@ class ProvaElabora(unittest.TestCase):
                 self.assertEqual(riep["nomi_scartati"], 1)              # il nome con '..'
                 self.assertEqual((riep["usagestats_protobuf"], riep["usagestats_non_validi"]), (0, 1))
                 esiti = {p["parser"]: p for p in riep["parser"]}
-                self.assertEqual(set(esiti), {"messaggi-android", "chiamate-contatti-android", "app-android",
+                self.assertEqual(set(esiti), {"messaggi-android", "messaggistica-android", "chiamate-contatti-android", "app-android",
                                               "dispositivo-android", "connettivita-android", "sqlite-browser", "firefox"})
                 self.assertTrue(all(p["uscita"] == 0 and p["stato"] == "riuscita" for p in esiti.values()), esiti)
-                self.assertEqual(esiti["messaggi-android"]["n_hit"], 17)
+                self.assertEqual(esiti["messaggi-android"]["n_hit"], 18)
                 self.assertEqual(esiti["app-android"]["n_hit"], 3 + 3 + 2)    # xml + lista + usagestats
                 self.assertEqual(esiti["connettivita-android"]["n_hit"], 6 + 3)
                 self.assertEqual(esiti["sqlite-browser"]["n_errori"], 0)
@@ -259,7 +271,7 @@ class ProvaElabora(unittest.TestCase):
                 self.assertEqual(esiti["firefox"]["n_errori"], 0)
                 self.assertGreater(esiti["sqlite-browser"]["n_hit"], 0)
                 self.assertEqual(esiti["messaggi-android"]["n_hit"], 2 + 10)
-                self.assertEqual(esiti["app-android"]["n_hit"], 2 + 4 + 3 + 4)
+                self.assertEqual(esiti["app-android"]["n_hit"], (2 + 4 + 2) + (3 + 4 + 3))
             sulle = file_sotto(caso / "estratti" / "A1")
             self.assertFalse(any("app_parts" in x for x in sulle))              # gli allegati non si scrivono mai
             self.assertIn("data/system/usagestats/0/weekly/1577934245000", sulle)
@@ -309,6 +321,51 @@ class ProvaElabora(unittest.TestCase):
             finally:
                 c.chiudi()
 
+    def test_whatsapp_telegram_signal(self):
+        """TAR con WhatsApp, Telegram e Signal: i database leggibili si scrivono, i media e Signal (SQLCipher) mai;
+        hash e firma dei media vengono dal flusso; la presenza di Signal e dei backup crypt dal registro."""
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sorg = base / "src" / "data"
+            wa = sorg / "data" / "com.whatsapp"
+            S.whatsapp_wa_db(wa / "databases" / "wa.db")
+            S.whatsapp_msgstore_nuovo(wa / "databases" / "msgstore.db")
+            S.telegram_cache4(sorg / "data" / "org.telegram.messenger" / "files" / "cache4.db")
+            S.scrivi(sorg / "data" / "org.thoughtcrime.securesms" / "databases" / "signal.db", b"\x99" * 5000)
+            media = sorg / "media" / "0" / "Android" / "media" / "com.whatsapp" / "WhatsApp"
+            S.scrivi(media / "Media" / "WhatsApp Images" / "IMG-1.jpg", S.FOTO_WA)
+            S.scrivi(media / "Media" / "WhatsApp Video" / "VID-1.mp4", S.VIDEO_WA)
+            S.scrivi(media / "Databases" / "msgstore.db.crypt14", b"\x01crypt" * 50)
+            tar = crea_tar(base / "a.tar", base / "src")
+            for _ in range(2):                                              # il rilancio non crea doppioni
+                codice, riep = lancia(["--caso", str(base / "caso"), "--sorgente", str(tar), "--solo", "messaggistica-android"])
+                self.assertEqual(codice, 0)
+                esito = riep["parser"][0]
+                self.assertEqual((esito["parser"], esito["n_errori"]), ("messaggistica-android", 0))
+            sulle = file_sotto(base / "caso" / "estratti" / "A1")
+            self.assertEqual(sulle, {"data/data/com.whatsapp/databases/wa.db", "data/data/com.whatsapp/databases/msgstore.db",
+                                     "data/data/org.telegram.messenger/files/cache4.db"})
+            tutto = b"".join(p.read_bytes() for p in (base / "caso").rglob("*") if p.is_file())
+            self.assertNotIn(b"foto-whatsapp-inventata", tutto)                    # i media non si scrivono mai
+            self.assertNotIn(b"\x99" * 100, tutto)                                 # né il database di Signal
+            al = [a for a in S.hit(base / "caso", "Allegati WhatsApp") if a.get("Nome file") == "IMG-1.jpg"][0]
+            self.assertEqual((al["Presente nell'acquisizione"], al["Hash coincide con il dichiarato"],
+                              al["Tipo dalla firma"], al["Coerente con il tipo dichiarato"]), ("sì", "sì", "image/jpeg", "sì"))
+            video = [a for a in S.hit(base / "caso", "Allegati WhatsApp") if a.get("Nome file") == "VID-1.mp4"][0]
+            self.assertEqual((video["Tipo dalla firma"], video["Hash coincide con il dichiarato"]), ("video/mp4", "no"))
+            app = {a["Elemento"]: a for a in S.hit(base / "caso", "App di messaggistica Android")}
+            self.assertEqual(app["data/data/org.thoughtcrime.securesms/databases/signal.db"]["Categoria"],
+                             "database cifrato (SQLCipher)")
+            self.assertEqual(app["data/data/org.thoughtcrime.securesms/databases/signal.db"]["Dimensione (byte)"], 5000)
+            self.assertEqual(app["data/media/0/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt14"]["Categoria"],
+                             "copia di backup cifrata")
+            # cartella estratta, senza hash: la firma dei media resta, gli hash no
+            codice, riep = lancia(["--caso", str(base / "caso2"), "--sorgente", str(base / "src"), "--solo",
+                                   "messaggistica-android", "--senza-hash"])
+            self.assertEqual(codice, 0)
+            al = [a for a in S.hit(base / "caso2", "Allegati WhatsApp") if a.get("Nome file") == "IMG-1.jpg"][0]
+            self.assertEqual((al["Tipo dalla firma"], al["Presente nell'acquisizione"], "SHA-256" in al), ("image/jpeg", "sì", False))
+
     def test_cartella_estratta_e_tar_semplice(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
@@ -319,7 +376,7 @@ class ProvaElabora(unittest.TestCase):
                                        "messaggi-android"])
                 self.assertEqual(codice, 0)
                 self.assertEqual([p["parser"] for p in riep["parser"]], ["messaggi-android"])
-                self.assertEqual(riep["parser"][0]["n_hit"], 17)
+                self.assertEqual(riep["parser"][0]["n_hit"], 18)
                 self.assertEqual(riep["estratti"], 0)                    # una cartella non si copia
                 self.assertFalse((base / "caso" / "estratti" / "A1" / "data").exists())
                 c = casodb.apri(base / "caso", sola_lettura=True)

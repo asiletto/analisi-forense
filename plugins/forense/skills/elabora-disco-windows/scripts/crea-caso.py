@@ -15,6 +15,8 @@
   convertire in UTC le fonti in ora locale. Si può aggiungere dopo, rilanciando con --fuso.
 - Un contenitore o volume che Sleuth Kit non legge (QCOW2, VDI, LUKS, BitLocker, LVM2) è riconosciuto dalla
   firma: il caso non si crea e il messaggio riporta il comando esatto di `prepara-immagine.py` che produce il raw.
+- Un volume APFS cifrato (FileVault) è elencato ma non elaborabile: l'avviso riporta il comando esatto di `prepara-immagine.py
+  --formato apfs` (decifra in Python con la password o la chiave di recupero, raw del contenitore) da lanciare prima.
 - Un contenitore APFS (macOS: partizione GPT Apple APFS o volume nudo con magic NXSB) è elencato con `pstat`: ogni volume
   diventa una partizione P<n>V<k> (es. P2V1 Macintosh HD, P2V2 Data) e il volume Data è il principale.
   Le istantanee di ogni volume (fsstat, sezione Snapshots) sono registrate come le copie shadow (tabella copia_shadow).
@@ -67,6 +69,8 @@ def comando_prepara(formato: str, percorso: Path, cartella: Path, partizione=Non
         extra = " --file-password FILE_PASSWORD" + (" [--chiave-ripristino]" if formato == "BitLocker" else "")
     elif formato == "LVM2":
         extra = " --volume-logico NOME"
+    elif formato == "APFS":     # volume FileVault dentro un contenitore: decifrato in Python, raw del contenitore intero
+        extra = " --formato apfs --file-password FILE_PASSWORD [--chiave-ripristino]"
     else:                   # QCOW2
         extra = ""
     posizione = ""
@@ -81,12 +85,14 @@ def comando_prepara(formato: str, percorso: Path, cartella: Path, partizione=Non
     return f"uv run {script} --immagine {percorso} --uscita {uscita}{posizione}{extra}"
 
 
-def aggiungi_volumi_apfs(caso, es, img, p, sorgente_contenitore: int, migliore: dict) -> list[str]:
+def aggiungi_volumi_apfs(caso, es, img, p, sorgente_contenitore: int, migliore: dict,
+                         percorso: Path | None = None, cartella: Path | None = None) -> list[str]:
     """Registra come `partizione` ogni volume del contenitore APFS `p` (sigla P<n>V<k>, es. P2V1 Macintosh HD, P2V2 Data).
 
     Il blocco del volume (da dare a `-B`) sta nell'attributo `apfs_blocco` della sorgente del volume: `caso.partizione()`
     lo trasforma in `immagine.SettoreApfs`. Il volume `Data` (utenti) è il candidato a partizione principale;
-    un volume cifrato non lo è mai (avviso). Restituisce le sigle dei volumi."""
+    un volume cifrato non lo è mai: dà un avviso con il comando esatto di `prepara-immagine.py` che lo decifra (se `percorso`
+    e `cartella` sono noti). Restituisce le sigle dei volumi."""
     pool = img.volumi_apfs(p.settore_inizio)
     volumi = pool["volumi"]
     scelto = immagine.volume_dati_apfs(volumi)
@@ -104,11 +110,13 @@ def aggiungi_volumi_apfs(caso, es, img, p, sorgente_contenitore: int, migliore: 
             "INSERT INTO partizione(sorgente_id, sigla, settore_inizio, n_settori, byte_settore, descrizione, "
             "file_system, etichetta, seriale, byte_cluster) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (vsid, sigla, p.settore_inizio, p.n_settori, p.byte_settore,
-             f"APFS volume {v['nome']} ({ruolo})" + (" [cifrato: non elaborabile]" if v["cifrato"] else ""),
+             f"APFS volume {v['nome']} ({ruolo})" + (" [cifrato FileVault: da preparare]" if v["cifrato"] else ""),
              "APFS", v["nome"], v["uuid"], pool.get("dimensione_blocco")))
         if v["cifrato"]:
-            es.avviso(f"{sigla}: volume APFS cifrato ({v['nome']}), non elaborabile senza sbloccarlo; "
-                      f"The Sleuth Kit non lo apre senza chiave")
+            come = (f": {come_preparare('APFS', percorso, cartella, p)}; poi elaborare quel raw "
+                    f"(con la chiave di recupero FileVault aggiungere --chiave-ripristino)") if percorso and cartella else ""
+            es.avviso(f"{sigla}: volume APFS cifrato (FileVault) {v['nome']}{' (ruolo ' + ruolo + ')' if ruolo and not ruolo.startswith('No specific') else ''}, non elaborabile così: "
+                      f"The Sleuth Kit non lo decifra (serve OpenSSL nella sua build){come}")
         elif k - 1 == scelto and p.n_settori > migliore.get(1, (0, ""))[0]:
             migliore[1] = (p.n_settori, sigla)
         if not v["cifrato"]:
@@ -229,7 +237,7 @@ def main() -> int:
                             migliore[priorita] = (p.n_settori, p.sigla)
                         if apfs:
                             try:
-                                aggiungi_volumi_apfs(caso, es, img, p, sid, migliore)
+                                aggiungi_volumi_apfs(caso, es, img, p, sid, migliore, percorso, cartella)
                             except Exception as e:
                                 es.errore(f"volumi APFS di {p.sigla} non letti (pstat)", eccezione=e)
                         if tipo_fs.startswith("NTFS"):

@@ -169,5 +169,49 @@ class ProvaAbx(unittest.TestCase):
                 android.XML_MAX = vecchio
 
 
+class ProvaIndiceFile(unittest.TestCase):
+    def test_ricerca_per_nome_e_suffisso(self):
+        with tempfile.TemporaryDirectory() as d:
+            caso = S.nuovo_caso(Path(d))
+            c = casodb.apri(caso)
+            try:
+                for percorso, h in (("data/user/0/com.esempio/files/a_b%.jpg", "1"), ("data/user/10/com.esempio/files/A_B%.jpg", "2"),
+                                    ("/data/user/0/com.esempio/files/solo.png", "3"), ("data/user/0/com.altra/files/solo.png", "4"),
+                                    ("data\\user\\0\\com.esempio\\files\\win.txt", "5"), ("com.esempio/files/senza_data.txt", "6"),
+                                    ("data/user/0/com.esempio/files/due.txt", "7"), ("data/user/10/com.esempio/files/due.txt", "8")):
+                    c.aggiungi_sorgente("file", percorso, dimensione=int(h), sha256=h * 64, md5=h * 32, sha1=h * 40,
+                                        tipo_rilevato="image/png" if h == "3" else None)
+                r = c.aggiungi_sorgente("file", "data/user/0/com.esempio/files/cancellato.txt", cancellato=1)
+                self.assertTrue(r)
+                c.aggiungi_sorgente("cartella", "data/user/0/com.esempio/files/cartella")
+            finally:
+                c.chiudi()
+            c = casodb.apri(caso, sola_lettura=True)
+            try:
+                ind = android.IndiceFile(c, ["/com.esempio/"])
+                self.assertEqual(len(ind.righe), 7)                              # senza altra app, cancellato, cartella
+                self.assertEqual(ind.cerca("a_b%.jpg", "data/user/0/com.esempio")["sha256"], "1" * 64)
+                self.assertEqual(ind.cerca("A_B%.jpg", "data/user/10/com.esempio")["sha256"], "2" * 64)  # preferisce la vicina
+                self.assertIsNone(ind.cerca("A_B%.jpg"))                           # senza radice: due file, ambiguo
+                self.assertEqual(ind.cerca("files\\solo.png")["sha256"], "3" * 64)     # barre rovesciate, inizio con /
+                self.assertEqual(ind.cerca("/Files/SOLO.png")["dimensione"], 3)    # maiuscole indifferenti
+                self.assertEqual(ind.cerca("win.txt")["dimensione"], 5)
+                self.assertEqual(ind.cerca("senza_data.txt")["dimensione"], 6)     # percorso che inizia dal pacchetto
+                self.assertIsNone(ind.cerca("nonc'e.txt"))
+                self.assertIsNone(ind.cerca("cancellato.txt"))
+                self.assertEqual(ind.cerca("due.txt", "data/user/10/com.esempio")["dimensione"], 8)
+                self.assertEqual(ind.cerca("due.txt", "data/user/10/com.esempio/")["dimensione"], 8)
+                self.assertIsNone(ind.cerca("due.txt", "data/user/7/com.esempio"))   # nessuna vicina: due file, ambiguo
+                dati = android.IndiceFile.dati(ind.cerca("solo.png", "data/user/0/com.esempio"))
+                self.assertEqual((dati["dimensione"], dati["firma"], dati["sha256"]), (3, "image/png", "3" * 64))
+                self.assertTrue(dati["fonte"].startswith("registro"))
+                altra = android.IndiceFile(c, ["com.altra", "/com.esempio/"])        # più frammenti
+                self.assertEqual(len(altra.righe), 8)
+                self.assertEqual(android.IndiceFile(c, []).righe, [])
+                self.assertEqual(android.IndiceFile(c, ["/x_y/"]).righe, [])         # '_' non è un carattere jolly
+            finally:
+                c.chiudi()
+
+
 if __name__ == "__main__":
     unittest.main()

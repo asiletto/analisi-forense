@@ -19,12 +19,13 @@ import sintetici_android as S   # noqa: E402
 import prova_elabora_android as P   # noqa: E402
 import casodb   # noqa: E402
 
-PARSER = ["messaggi.py", "rubrica.py", "app.py", "dispositivo.py", "connettivita.py"]
+PARSER = ["messaggi.py", "messaggistica.py", "rubrica.py", "app.py", "dispositivo.py", "connettivita.py"]
 
 
 class Prova(unittest.TestCase):
     def _ingresso(self, base: Path) -> Path:
         P.prepara_cartella(base / "src")
+        S.whatsapp_msgstore_nuovo(base / "src" / "data" / "data" / "com.whatsapp" / "databases" / "msgstore.db")
         return base / "src"
 
     def test_file_estraneo_in_ingresso_diretto(self):

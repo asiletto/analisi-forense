@@ -11,10 +11,10 @@
 # ///
 """Prepara un contenitore o un volume che Sleuth Kit non legge (QCOW2, BitLocker, LUKS1/LUKS2, LVM2, VDI) e ne scrive il raw.
 
-    uv run prepara-immagine.py --immagine IMMAGINE --uscita RAW [--formato auto|qcow2|bitlocker|luks|lvm2|vdi]
+    uv run prepara-immagine.py --immagine IMMAGINE --uscita RAW [--formato auto|qcow2|bitlocker|luks|lvm2|vdi|apfs]
                                [--settore N] [--byte-settore 512] [--n-settori N]
                                [--file-password FILE | --password-stdin | --var-password NOME] [--chiave-ripristino]
-                               [--volume-logico NOME] [--registro FILE]
+                               [--volume-logico NOME] [--volume-apfs NOME|UUID] [--registro FILE]
 
 - L'immagine è aperta in SOLA LETTURA, mai modificata. Per un volume dentro una partizione si dà
   l'inizio con --settore (colonna Start di `mmls`) e, se serve, --n-settori (colonna Length).
@@ -27,16 +27,33 @@
   stringa è la chiave di ripristino BitLocker (48 cifre a gruppi di 6). Non viene mai stampata né registrata.
 - --uscita non deve esistere: si scrive in USCITA.part e si rinomina alla fine; in caso d'errore il .part è tolto.
 - LUKS1 è letto da libluksde. LUKS2 (il predefinito di cryptsetup moderno), che libluksde non legge, è decifrato
-  da codice Python dello script (argon2-cffi per Argon2id/Argon2i, cryptography per AES, hashlib per PBKDF2):
-  KDF argon2id/argon2i/pbkdf2, keyslot con splitter anti-forense, digest pbkdf2, segmento aes-xts-plain64 o
-  aes-cbc-essiv:sha256 (anche aes-cbc-plain64), settori da 512 o 4096 byte. Altri cifrari: errore chiaro.
+  da codice Python dello script (argon2-cffi per Argon2id/Argon2i, cryptography per AES e Camellia, hashlib per PBKDF2,
+  lib/cifrari.py per Serpent e Twofish in Python puro): KDF argon2id/argon2i/pbkdf2, keyslot con splitter
+  anti-forense, digest pbkdf2, segmento con cifrario aes, serpent, twofish o camellia in xts-plain64, cbc-plain64 o
+  cbc-essiv:sha256 (XTS solo plain64), settori da 512 a 4096 byte. Altri cifrari: errore chiaro.
+  Serpent e Twofish sono lenti (circa 16 e 1,6 MB/s su un Mac recente): lo script lo scrive negli avvisi con una stima.
   Argon2 usa la memoria del keyslot (di solito 1 GiB, fino a oltre 4): lo script la dichiara nel riepilogo.
   Intestazione LUKS2: controlla il checksum di primaria e secondaria; se la primaria è corrotta usa la secondaria
   (con seqid più alto se entrambe valide) e lo dice nel riepilogo. Keyslot con KDF/cifrario sconosciuto: saltati
   con avviso; rispetta `priority`. `--memoria-max-mib` limita la memoria Argon2.
-  Il LUKS2 con integrità (dm-integrity), la ricifratura in corso e i keyslot a token/chiave esterna non sono letti.
+  LUKS2 con integrità (`cryptsetup --integrity`, lib/dm_integrity.py): `hmac-sha1/sha256/sha512` con qualunque
+  cifrario sopra e `aes-gcm-random` (`--integrity aead`). Legge il superblocco dm-integrity, salta le aree dei tag
+  interleaved, riproduce il giornale come il kernel, VERIFICA il tag di ogni blocco e lo riepiloga in
+  `luks2.integrita`: i blocchi con tag errato (alterati o mai scritti) sono scritti nel raw ma segnalati negli avvisi
+  con il conteggio e i primi offset; con `--integrita-rigorosa` ci si ferma al primo (errore, nessun raw).
+  Non letti: giornale con MAC o cifrato, cmac/poly1305, la ricifratura in corso e i keyslot a token/chiave esterna.
 - LVM2: un volume logico per volta (--volume-logico NOME); senza il nome, se i volumi sono più d'uno,
   lo script li elenca e si ferma.
+- APFS cifrato (FileVault, `--formato apfs`, riconosciuto anche dalla firma NXSB): The Sleuth Kit 4.15 sa decifrare
+  APFS solo se compilato con OpenSSL (la build del plugin non lo è: "Cannot determine file system type"), quindi la
+  decifratura è fatta in Python (`lib/apfs_cifrato.py`: keybag del contenitore e del volume, PBKDF2-SHA256, AES key wrap,
+  AES-XTS; solo `cryptography`). Il raw è il CONTENITORE intero, con i blocchi cifrati di ogni volume sbloccato in chiaro
+  (nodi dell'albero dei file e dati dei file, anche delle istantanee) e il superblocco del volume marcato non cifrato
+  (checksum ricalcolato): Sleuth Kit lo legge come un contenitore normale, `pstat` dà "Encrypted: No". Con
+  --chiave-ripristino la stringa è la chiave di recupero personale FileVault (XXXX-XXXX-XXXX-XXXX-XXXX-XXXX).
+  Si sbloccano tutti i volumi cifrati che la password apre (--volume-apfs NOME|UUID per uno solo); quelli che non si aprono
+  restano cifrati e sono elencati. Non si decifrano i blocchi liberi (file cancellati non riassegnati) né si gestiscono
+  T2 / Apple Silicon (chiave legata all'hardware), chiavi iCloud/istituzionali e la cifratura in corso.
 - Su stdout esce una riga JSON: formato, parametri, SHA-256 della sorgente (tutta, o della sola finestra
   letta) e del raw, dimensioni, avvisi, e il comando per elaborare il raw. Date in UTC.
 
@@ -58,14 +75,19 @@ import shutil
 import struct
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import immagine  # noqa: E402
+import cifrari  # noqa: E402
+import dm_integrity  # noqa: E402
+import apfs_cifrato  # noqa: E402
 
 BLOCCO = 8 << 20
-FORMATI = ("qcow2", "bitlocker", "luks", "lvm2", "vdi")
+FORMATI = ("qcow2", "bitlocker", "luks", "lvm2", "vdi", "apfs")
+_CHIAVE_RIPRISTINO_APFS = re.compile(r"[A-Z0-9]{4}(-[A-Z0-9]{4}){5}")
 _CHIAVE_FORMATO = {"QCOW2": "qcow2", "BitLocker": "bitlocker", "LUKS": "luks", "LUKS2": "luks", "LVM2": "lvm2", "VDI": "vdi"}
 _CHIAVE_RIPRISTINO = re.compile(r"\d{6}(-\d{6}){7}")
 
@@ -217,6 +239,11 @@ class Lettore:
     def chiudi(self) -> None:
         if self._chiudi:
             self._chiudi()
+
+    def avvisi_finali(self) -> list[str]:
+        """Avvisi che si conoscono solo dopo aver letto tutto (per esempio tag di integrità errati)."""
+        f = getattr(self.oggetto, "avvisi_finali", None)
+        return f() if f else []
 
 
 def apri_qcow2(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict]:
@@ -441,51 +468,20 @@ def leggi_intestazione_luks2(f: Finestra) -> tuple[dict, dict]:
 
 
 class CifrarioLuks:
-    """Decifra settori con un cifrario dm-crypt: aes-xts-plain64, aes-cbc-essiv:sha256, aes-cbc-plain64.
+    """Decifra settori con un cifrario dm-crypt (AES, Serpent, Twofish, Camellia; xts-plain64, cbc-plain64,
+    cbc-essiv:sha256): è `cifrari.CifrarioSettori` con gli errori nel formato dello script.
     Il numero di settore dell'IV è sempre in unità da 512 byte (come dm-crypt), anche con settori da 4096."""
 
     def __init__(self, specifica, chiave: bytes):
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-        self._Cipher, self._algo, self._modes = Cipher, algorithms, modes
-        if not isinstance(specifica, str):
-            raise ErrorePreparazione("LUKS2: cifrario mancante nell'intestazione")
+        try:
+            self._c = cifrari.CifrarioSettori(specifica, chiave)
+        except cifrari.ErroreCifrario as e:
+            raise ErrorePreparazione(f"LUKS2: {e}") from None
         self.specifica = specifica
-        parti = specifica.split("-", 2)
-        if len(parti) != 3 or parti[0] != "aes":
-            raise ErrorePreparazione(
-                f"LUKS2: cifrario {specifica!r} non supportato (ammessi: aes-xts-plain64, aes-cbc-essiv:sha256, "
-                f"aes-cbc-plain64): aprire il volume con `cryptsetup open --readonly` in un Linux isolato")
-        _, self.modo, iv = parti
-        self.chiave = chiave
-        self.essiv = None
-        if (self.modo, iv) == ("xts", "plain64"):
-            if len(chiave) not in (32, 64):
-                raise ErrorePreparazione(f"LUKS2: chiave di {len(chiave)} byte non valida per {specifica}")
-        elif (self.modo, iv) in (("cbc", "plain64"), ("cbc", "essiv:sha256")):
-            if len(chiave) not in (16, 24, 32):
-                raise ErrorePreparazione(f"LUKS2: chiave di {len(chiave)} byte non valida per {specifica}")
-            if iv != "plain64":
-                self.essiv = hashlib.sha256(chiave).digest()
-        else:
-            raise ErrorePreparazione(
-                f"LUKS2: cifrario {specifica!r} non supportato (ammessi: aes-xts-plain64, aes-cbc-essiv:sha256, "
-                f"aes-cbc-plain64): aprire il volume con `cryptsetup open --readonly` in un Linux isolato")
+        self.lento = self._c.lento
 
     def decifra(self, dati: bytes, settore0: int, dim_settore: int) -> bytes:
-        passo = dim_settore // 512
-        n = len(dati) // dim_settore
-        numeri = [struct.pack("<Q", settore0 + i * passo) + bytes(8) for i in range(n)]
-        ivs = numeri
-        if self.essiv:       # IV = AES(sha256(chiave), numero di settore): una sola chiamata ECB per tutto il blocco
-            e = self._Cipher(self._algo.AES(self.essiv), self._modes.ECB()).encryptor()
-            cifrati = e.update(b"".join(numeri))
-            ivs = [cifrati[i * 16:(i + 1) * 16] for i in range(n)]
-        uscita = []
-        for i in range(n):
-            modo = self._modes.XTS(ivs[i]) if self.modo == "xts" else self._modes.CBC(ivs[i])
-            d = self._Cipher(self._algo.AES(self.chiave), modo).decryptor()
-            uscita.append(d.update(dati[i * dim_settore:(i + 1) * dim_settore]) + d.finalize())
-        return b"".join(uscita)
+        return self._c.decifra(dati, settore0, dim_settore)
 
 
 def _af_diffondi(blocco: bytes, hash_: str) -> bytes:
@@ -567,9 +563,7 @@ class LettoreLuks2:
         n = min(n, self.dimensione - self._pos + len(self._resto))
         while len(self._resto) < n:
             blocco_n = max(((n - len(self._resto)) // self._ds) * self._ds, self._ds)
-            blocco_n = min(blocco_n, self.dimensione - self._pos)
-            if blocco_n <= 0:
-                break
+            blocco_n = min(blocco_n, self.dimensione - self._pos)       # n è già limitato alla fine: almeno un settore
             self._f.seek(self._offset + self._pos)
             cifrato = self._f.read(blocco_n)
             if len(cifrato) < blocco_n:
@@ -581,6 +575,33 @@ class LettoreLuks2:
 
     def close(self) -> None:
         pass
+
+
+class LettoreLuks2Integrita(dm_integrity.LettoreIntegrita):
+    """LettoreIntegrita con gli errori nel formato dello script."""
+
+    def read_buffer(self, n: int) -> bytes:
+        try:
+            return super().read_buffer(n)
+        except dm_integrity.ErroreIntegrita as e:
+            raise ErrorePreparazione(f"LUKS2: {e}") from None
+
+
+def _controlla_integrita(integrita, specifica_seg) -> str:
+    """Valida la sezione `integrity` del segmento (tipo, giornale in chiaro e senza MAC, cifrario) prima del KDF."""
+    if not isinstance(integrita, dict):
+        raise ErrorePreparazione("LUKS2: la sezione integrity del segmento non è un oggetto (JSON corrotto)")
+    tipo = integrita.get("type")
+    for campo in ("journal_encryption", "journal_integrity"):
+        if integrita.get(campo, "none") != "none":
+            raise ErrorePreparazione(f"LUKS2: volume con integrità e {campo} = {integrita.get(campo)!r} (giornale cifrato "
+                                     f"o con MAC) non supportato: aprirlo con `cryptsetup open --readonly` in un Linux isolato")
+    try:
+        chiave_finta = 32 if tipo == "aead" else (64 if "xts" in str(specifica_seg) else 32) + dm_integrity.lunghezza_chiave_integrita(tipo)
+        dm_integrity.crea_verifica(tipo, specifica_seg, bytes(chiave_finta), 0)
+    except dm_integrity.ErroreIntegrita as e:
+        raise ErrorePreparazione(f"LUKS2: {e}") from None
+    return tipo
 
 
 def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
@@ -607,15 +628,18 @@ def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
         raise ErrorePreparazione(f"LUKS2: segmenti non supportati (trovati {len(segmenti)}, di cui {len(crypt)} cifrati): "
                                  f"si legge solo un volume con un unico segmento 'crypt' (niente integrità né ricifratura)")
     id_seg, seg = crypt[0]
-    if seg.get("integrity"):
-        raise ErrorePreparazione("LUKS2: volume con integrità (dm-integrity) non supportato")
+    integrita = seg.get("integrity") or None
     dim_settore = _num(seg.get("sector_size", 512), "segments.sector_size")
     if dim_settore not in (512, 1024, 2048, 4096):
         raise ErrorePreparazione(f"LUKS2: sector_size {dim_settore} non valido")
     offset = _num(seg.get("offset"), "segments.offset")
     iv_tweak = _num(seg.get("iv_tweak", 0), "segments.iv_tweak")
     specifica_seg = seg.get("encryption")
-    CifrarioLuks(specifica_seg, bytes(64 if "xts" in str(specifica_seg) else 32))   # cifrario ammesso? prima del KDF, che è lento
+    lento = None
+    if integrita:
+        tipo_integrita = _controlla_integrita(integrita, specifica_seg)         # combinazione ammessa? prima del KDF
+    else:
+        lento = CifrarioLuks(specifica_seg, bytes(64 if "xts" in str(specifica_seg) else 32)).lento   # cifrario ammesso? prima del KDF, che è lento
     if offset > f.lunghezza:
         raise ErrorePreparazione("LUKS2: l'inizio dei dati è oltre la fine dell'immagine (troncata?)")
     disponibile = f.lunghezza - offset
@@ -627,6 +651,17 @@ def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
             raise ErrorePreparazione(f"LUKS2: i dati dichiarati ({dimensione} byte) superano l'immagine "
                                      f"({disponibile} byte dopo l'inizio dei dati): immagine troncata")
     dimensione -= dimensione % dim_settore
+    disp = None
+    if integrita:       # il superblocco dm-integrity si legge prima del KDF: errori subito, senza aspettare Argon2
+        try:
+            disp = dm_integrity.DispositivoIntegrity(f, offset, dimensione)
+        except dm_integrity.ErroreIntegrita as e:
+            raise ErrorePreparazione(f"LUKS2: {e}") from None
+        if disp.dim_blocco != dim_settore:
+            raise ErrorePreparazione(f"LUKS2: sector_size {dim_settore} diverso dal blocco dm-integrity ({disp.dim_blocco}): "
+                                     f"configurazione non supportata")
+        avvisi.extend(disp.avvisi)
+        dimensione = disp.dimensione
     passphrase = segreto.valore().encode("utf-8")
     memoria_max = getattr(args, "memoria_max_mib", None)
     provati: list[str] = []
@@ -696,11 +731,26 @@ def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
         if provati:
             raise ErrorePreparazione(f"LUKS2: passphrase errata (provati i keyslot {', '.join(provati)}, nessuno verificato dal digest){dettaglio}")
         raise ErrorePreparazione("LUKS2: nessun keyslot utilizzabile per il segmento dati (keyslot assenti o di tipo non supportato)" + dettaglio)
-    lettore = LettoreLuks2(f, CifrarioLuks(specifica_seg, master), offset, dimensione, dim_settore, iv_tweak)
+    luks2 = {"cifrario_dati": specifica_seg, "sector_size": dim_settore, "iv_tweak": iv_tweak,
+             "offset_dati_byte": offset, "intestazione": info_testa}
+    if integrita:
+        try:
+            verifica, _ = dm_integrity.crea_verifica(tipo_integrita, specifica_seg, master, iv_tweak)
+            lettore = LettoreLuks2Integrita(disp, dim_settore, verifica, bool(getattr(args, "integrita_rigorosa", False)))
+        except dm_integrity.ErroreIntegrita as e:
+            raise ErrorePreparazione(f"LUKS2: {e}") from None
+        lettore.statistiche["tipo"] = tipo_integrita
+        luks2["integrita"] = lettore.statistiche          # lo stesso dizionario: si aggiorna durante la lettura
+        lento = cifrari.CIFRARI_LENTI.get(str(specifica_seg).split("-")[0])
+    else:
+        lettore = LettoreLuks2(f, CifrarioLuks(specifica_seg, master), offset, dimensione, dim_settore, iv_tweak)
     del master
-    extra = {"luks2": usato | {"cifrario_dati": specifica_seg, "sector_size": dim_settore, "iv_tweak": iv_tweak,
-                                "offset_dati_byte": offset,
-                                "intestazione": info_testa}, "avvisi": avvisi}
+    if lento:
+        mb_s = lento
+        avvisi.append(f"cifrario {str(specifica_seg).split('-')[0]} in Python puro: circa {mb_s:g} MB/s su un Mac recente "
+                      f"(stima {dimensione / (1 << 20) / mb_s / 60:.1f} minuti per questo volume); un disco grande richiede ore o giorni, "
+                      f"lanciare in background")
+    extra = {"luks2": usato | luks2, "avvisi": avvisi}
     return Lettore(lettore, dimensione, lettore.close), extra
 
 
@@ -738,7 +788,81 @@ def apri_lvm2(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict
     return Lettore(scelto[2], scelto[1], h.close), extra
 
 
-APRI = {"qcow2": apri_qcow2, "bitlocker": apri_bitlocker, "luks": apri_luks, "lvm2": apri_lvm2}
+# --------------------------------------------------------------------------- APFS cifrato (FileVault) in Python
+
+def apri_apfs(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict]:
+    """Contenitore APFS con volumi FileVault: decifra in Python (lib/apfs_cifrato.py) e dà il flusso del contenitore in chiaro."""
+    if not segreto:
+        raise ErrorePreparazione("APFS cifrato: serve la password o la chiave di recupero "
+                                 "(--file-password, --password-stdin o --var-password; --chiave-ripristino per la chiave)")
+    password = segreto.valore()
+    if args.chiave_ripristino:
+        password = password.strip().upper()
+        if not _CHIAVE_RIPRISTINO_APFS.fullmatch(password):
+            raise ErrorePreparazione("la chiave di recupero FileVault deve essere di 24 caratteri in 6 gruppi da 4 separati da '-' "
+                                     "(XXXX-XXXX-XXXX-XXXX-XXXX-XXXX)")
+
+    def leggi(offset: int, n: int) -> bytes:
+        f.seek(offset)
+        return f.read(n)
+
+    try:
+        c = apfs_cifrato.apri_contenitore(leggi)
+        avvisi = list(c.avvisi)
+        scelti = [v for v in c.volumi if v.cifrato]
+        if args.volume_apfs:
+            scelti = [v for v in scelti if args.volume_apfs in (v.nome, v.uuid_testo)]
+            if not scelti:
+                raise ErrorePreparazione(f"APFS: nessun volume cifrato chiamato o con UUID {args.volume_apfs!r}; cifrati: "
+                                         + (", ".join(f"{v.nome} ({v.uuid_testo})" for v in c.volumi if v.cifrato) or "nessuno"))
+        if not scelti:
+            raise ErrorePreparazione("APFS: il contenitore non ha volumi cifrati: Sleuth Kit lo legge direttamente, non serve prepararlo")
+        omap = apfs_cifrato.leggi_omap(leggi, c.dim, c.omap_oid)
+        piani, volumi, errori = [], [], []
+        for v in c.volumi:
+            riga = {"nome": v.nome, "uuid": v.uuid_testo, "blocco": v.blocco, "cifrato": v.cifrato, "stato": "non cifrato"}
+            volumi.append(riga)
+            if v not in scelti:
+                if v.cifrato:
+                    riga["stato"] = "cifrato, escluso da --volume-apfs"
+                continue
+            try:
+                chiavi = apfs_cifrato.sblocca_volume(leggi, c, v, password, bool(args.chiave_ripristino))
+                piano = apfs_cifrato.pianifica_volume(leggi, c, v, chiavi, omap)
+            except apfs_cifrato.PasswordErrata as e:
+                riga["stato"] = "password errata" if not args.chiave_ripristino else "chiave di recupero errata"
+                errori.append(f"{v.nome}: {e}")
+                continue
+            except apfs_cifrato.ErroreApfsCifrato as e:
+                riga["stato"] = "non decifrabile"
+                riga["motivo"] = segreto.ripulisci(str(e))
+                errori.append(f"{v.nome}: {segreto.ripulisci(str(e))}")
+                continue
+            piani.append(piano)
+            avvisi.extend(piano.avvisi)
+            riga.update(stato="decifrato", nodi_cifrati=piano.n_nodi, estensioni_cifrate=piano.n_estensioni,
+                        istantanee=piano.n_istantanee, blocchi_decifrati=sum(n for _, n in piano.intervalli),
+                        superblocchi_marcati_non_cifrati=piano.blocchi_sblocco)
+        if not piani:
+            raise ErrorePreparazione("APFS: nessun volume si apre ("
+                                     + (("la chiave di recupero è errata" if args.chiave_ripristino else "la password è errata") if all(r["stato"] in ("password errata", "chiave di recupero errata")
+                                                                       for r in volumi if r["cifrato"] and "escluso" not in r["stato"])
+                                        else "; ".join(errori)) + ")")
+        for e in errori:
+            avvisi.append(f"volume non decifrato, resta cifrato nel raw: {e}")
+    except apfs_cifrato.ErroreApfsCifrato as e:
+        raise ErrorePreparazione(f"APFS: {segreto.ripulisci(str(e))}") from None
+    extra = {"apfs": {"uuid_contenitore": str(uuid.UUID(bytes=c.uuid)), "dimensione_blocco": c.dim, "xid": c.xid,
+                      "volumi": volumi,
+                      "modifiche_al_raw": "oltre alla decifratura, nei superblocchi dei volumi decifrati il flag APFS_FS_UNENCRYPTED "
+                                          "è acceso e il checksum ricalcolato (altrimenti Sleuth Kit cerca di decifrare di nuovo)",
+                      "non_decifrati": "blocchi liberi e di file cancellati non riassegnati; volumi non aperti"},
+             "avvisi": avvisi}
+    flusso = apfs_cifrato.FlussoDecifrato(leggi, c.dim, f.lunghezza, piani)
+    return Lettore(flusso, f.lunghezza), extra
+
+
+APRI = {"qcow2": apri_qcow2, "bitlocker": apri_bitlocker, "luks": apri_luks, "lvm2": apri_lvm2, "apfs": apri_apfs}
 
 
 # --------------------------------------------------------------------------- scrittura
@@ -780,6 +904,8 @@ def rileva_formato(f: Finestra) -> str | None:
     f.seek(0)
     testa = f.read(1024)
     f.seek(0)
+    if immagine.contenitore_apfs(testa):
+        return "apfs"
     return _CHIAVE_FORMATO.get(immagine.formato_da_firma(testa) or "")
 
 
@@ -810,15 +936,15 @@ def prepara(args) -> dict:
         formato = args.formato
         if formato == "auto":
             if not rilevato:
-                raise ErrorePreparazione("formato non riconosciuto dalla firma (né QCOW2, BitLocker, LUKS, LVM2 né VDI): "
+                raise ErrorePreparazione("formato non riconosciuto dalla firma (né QCOW2, BitLocker, LUKS, LVM2, VDI né contenitore APFS): "
                                          "indicarlo con --formato; se il volume è in una partizione, con --settore")
             formato = rilevato
         elif rilevato and rilevato != formato:
             avvisi.append(f"la firma indica {rilevato}, ma è stato chiesto {formato}")
         if segreto and formato in ("lvm2", "vdi"):
             avvisi.append(f"la password è ignorata: {formato} non è cifrato")
-        if args.chiave_ripristino and formato != "bitlocker":
-            avvisi.append("--chiave-ripristino vale solo per BitLocker")
+        if args.chiave_ripristino and formato not in ("bitlocker", "apfs"):
+            avvisi.append("--chiave-ripristino vale solo per BitLocker e APFS")
         if formato == "vdi" and (inizio or lunghezza):
             raise ErrorePreparazione("VDI: qemu-img converte il file intero, --settore/--n-settori non sono ammessi")
         sha_sorgente = sha256_finestra(f)
@@ -836,10 +962,11 @@ def prepara(args) -> dict:
                 try:
                     dimensione = lettore.dimensione
                     sha_uscita = scrivi_raw(lettore, parte)
+                    avvisi.extend(lettore.avvisi_finali())
                 finally:
                     lettore.chiudi()
                 strumento = {"qcow2": "libqcow (pyqcow)", "bitlocker": "libbde (pybde)", "luks": "libluksde (pyluksde)",
-                             "lvm2": "libvslvm (pyvslvm)"}[formato]
+                             "lvm2": "libvslvm (pyvslvm)", "apfs": "APFS (FileVault) in Python (cryptography)"}[formato]
                 if "luks2" in extra:
                     strumento = "LUKS2 in Python (argon2-cffi, cryptography)"
             if uscita.exists():      # corsa con un altro processo: non sovrascrivere
@@ -860,7 +987,7 @@ def prepara(args) -> dict:
         "sorgente": str(sorgente), "sorgente_offset_byte": inizio,
         "sorgente_lunghezza_byte": f.lunghezza, "sorgente_sha256": sha_sorgente,
         "uscita": str(uscita), "uscita_dimensione": dimensione, "uscita_sha256": sha_uscita,
-        "segreto_usato": bool(segreto and formato in ("qcow2", "bitlocker", "luks")),
+        "segreto_usato": bool(segreto and formato in ("qcow2", "bitlocker", "luks", "apfs")),
         "avvisi": avvisi,
         "prossimo_passo": f"uv run crea-caso.py --caso CASO --immagine {uscita}",
     } | extra
@@ -878,9 +1005,13 @@ def costruisci_parser() -> argparse.ArgumentParser:
     ap.add_argument("--file-password", help="file la cui prima riga è la password/passphrase/chiave")
     ap.add_argument("--password-stdin", action="store_true", help="legge la password dalla prima riga dello standard input")
     ap.add_argument("--var-password", metavar="NOME", help="nome della variabile d'ambiente che contiene la password")
-    ap.add_argument("--chiave-ripristino", action="store_true", help="BitLocker: la stringa è la chiave di ripristino")
+    ap.add_argument("--chiave-ripristino", action="store_true", help="BitLocker o APFS: la stringa è la chiave di ripristino (BitLocker 48 cifre; FileVault XXXX-XXXX-XXXX-XXXX-XXXX-XXXX)")
     ap.add_argument("--volume-logico", help="LVM2: nome del volume logico da estrarre")
+    ap.add_argument("--volume-apfs", metavar="NOME|UUID", help="APFS: decifra solo il volume cifrato con questo nome o UUID")
     ap.add_argument("--memoria-max-mib", type=int, help="LUKS2: rifiuta, prima di allocarla, la memoria Argon2 oltre questo limite (MiB)")
+    ap.add_argument("--integrita-rigorosa", action="store_true",
+                    help="LUKS2 con integrità: si ferma (errore, nessun raw) al primo blocco con tag non valido; "
+                         "senza, i blocchi errati sono scritti e segnalati negli avvisi e nel riepilogo")
     ap.add_argument("--registro", help="scrive anche il riepilogo JSON in questo file (non deve esistere)")
     return ap
 

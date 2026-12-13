@@ -355,3 +355,55 @@ def leggi_xml(percorso: Path) -> ET.Element:
         return ET.fromstring(dati)
     except ET.ParseError as e:
         raise ErroreFormato(f"{percorso.name}: XML non valido ({e})") from e
+
+
+# ------------------------------------------------------------------ file dell'acquisizione (registro `sorgente`)
+
+class IndiceFile:
+    """I file di un'acquisizione già registrati in `sorgente` (con dimensione, hash e firma calcolati mentre l'archivio
+    scorreva), cercabili per nome o per suffisso del percorso. Serve a collegare un allegato citato da un database al
+    suo file senza leggere né scrivere il file: se `elabora-android.py` lo ha visto passare, hash e firma ci sono già.
+
+    `frammenti`: pezzi di percorso (con le barre, es. "/com.whatsapp/") che un file deve contenere per entrare
+    nell'indice; si limita così la ricerca ai file dell'app. Una ricerca che dà più file diversi è ambigua: None.
+    """
+
+    def __init__(self, caso, frammenti: Sequence[str]):
+        self._per_nome: dict[str, list[Any]] = {}
+        self.righe: list[Any] = []                  # tutti i file dell'indice, nell'ordine di registrazione
+        frammenti = ["/" + f.lower().strip("/") + "/" for f in frammenti]
+        condizione = " OR ".join("percorso LIKE ? ESCAPE '\\' COLLATE NOCASE" for _ in frammenti)
+        parametri = ["%" + _like(f.strip("/")) + "%" for f in frammenti]
+        righe = caso.db.execute(
+            "SELECT sorgente_id, percorso, dimensione, md5, sha1, sha256, tipo_rilevato, modificato_utc FROM sorgente "
+            f"WHERE tipo = 'file' AND cancellato = 0 AND percorso IS NOT NULL AND ({condizione}) ORDER BY sorgente_id",
+            parametri).fetchall() if frammenti else []
+        for r in righe:
+            p = "/" + r["percorso"].replace("\\", "/").lower()
+            if any(f in p for f in frammenti):
+                self.righe.append(r)
+                self._per_nome.setdefault(p.rsplit("/", 1)[-1], []).append(r)
+
+    def cerca(self, suffisso: str, radice: str | None = None):
+        """La riga del file il cui percorso finisce con `suffisso` (barre in qualunque verso, maiuscole indifferenti).
+
+        Con `radice` si preferisce un file sotto quella cartella (es. la stessa copia utente dell'app); se non ce ne
+        sono si accetta un file altrove purché sia uno solo. None se manca o se è ambiguo."""
+        s = "/" + suffisso.replace("\\", "/").lower().strip("/")
+        trovate = [r for r in self._per_nome.get(s.rsplit("/", 1)[-1], [])
+                   if ("/" + r["percorso"].replace("\\", "/").lower()).endswith(s)]
+        if radice:
+            r0 = radice.replace("\\", "/").lower().strip("/") + "/"
+            vicine = [r for r in trovate if r["percorso"].replace("\\", "/").lower().lstrip("/").startswith(r0)]
+            trovate = vicine or trovate
+        return trovate[0] if len(trovate) == 1 else None
+
+    @staticmethod
+    def dati(riga, fonte: str = "registro dell'acquisizione (hash calcolati in flusso)") -> dict[str, Any]:
+        """Dimensione, hash e firma di una riga dell'indice, nella forma usata dai parser dei messaggi."""
+        return {"dimensione": riga["dimensione"], "md5": riga["md5"], "sha1": riga["sha1"], "sha256": riga["sha256"],
+                "firma": riga["tipo_rilevato"], "fonte": fonte}
+
+
+def _like(testo: str) -> str:
+    return testo.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

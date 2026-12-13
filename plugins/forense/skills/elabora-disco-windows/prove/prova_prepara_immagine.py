@@ -854,14 +854,14 @@ class ProvaLuks2Sintetico(unittest.TestCase):
         self.assertIn("passphrase errata", self.errore(costruisci_luks2(modifica=v)))
 
     def test_cifrario_dati_non_supportato(self):
-        for c in ("serpent-xts-plain64", "aes-xts-essiv:sha256", "aes-lrw-plain64", "aes", None):
+        for c in ("blowfish-xts-plain64", "aes-xts-essiv:sha256", "aes-lrw-plain64", "aes", None):
             def mod(m, c=c): m["segments"]["0"]["encryption"] = c
             err = self.errore(costruisci_luks2(modifica=mod))
             self.assertIn("cifrario", err)
             self.assertIn("non supportato" if c else "mancante", err)
 
     def test_cifrario_keyslot_non_supportato(self):
-        def mod(m): m["keyslots"]["0"]["area"]["encryption"] = "twofish-xts-plain64"
+        def mod(m): m["keyslots"]["0"]["area"]["encryption"] = "blowfish-xts-plain64"
         self.assertIn("non supportato", self.errore(costruisci_luks2(modifica=mod)))
 
     def test_chiave_di_lunghezza_non_valida(self):
@@ -1069,7 +1069,7 @@ class ProvaLuks2Sintetico(unittest.TestCase):
         def req(m): m["config"]["requirements"] = {"mandatory": ["online-reencrypt"]}
         self.assertIn("online-reencrypt", self.errore(costruisci_luks2(modifica=req)))
         def integ(m): m["segments"]["0"]["integrity"] = {"type": "hmac(sha256)"}
-        self.assertIn("integrità", self.errore(costruisci_luks2(modifica=integ)))
+        self.assertIn("integrt", self.errore(costruisci_luks2(modifica=integ)))      # il lettore dm-integrity è provato in prova_luks_cifrari_integrita.py
         def due(m): m["segments"]["1"] = copy.deepcopy(m["segments"]["0"])
         self.assertIn("segmenti non supportati", self.errore(costruisci_luks2(modifica=due)))
         def lineare(m): m["segments"]["0"]["type"] = "linear"

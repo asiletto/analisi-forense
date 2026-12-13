@@ -18,12 +18,26 @@
 [[parser]]
 nome = "messaggi-android"
 script = "scripts/messaggi.py"
-descrizione = "SMS/MMS del provider di sistema (mmssms.db) e messaggi di Google Messages (bugle_db, con WAL): un hit per messaggio; allegati MMS (tipo, nome, dimensione, hash del file in app_parts se nell'acquisizione): un hit per allegato"
+descrizione = "SMS/MMS del provider di sistema (mmssms.db) e messaggi di Google Messages (bugle_db, con WAL): un hit per messaggio; allegati MMS (tipo, nome, dimensione, hash del file in app_parts se nell'acquisizione) e allegati di Google Messages (tabella parts: tipo, nome, URI, hash se il file è nell'acquisizione): un hit per allegato"
 ingresso = [
   "**/com.android.providers.telephony/databases/mmssms.db{,-wal}",
   "**/com.google.android.apps.messaging/databases/bugle_db{,-wal}",
 ]
-tipi = ["Messaggi Android", "Allegati MMS Android"]
+tipi = ["Messaggi Android", "Allegati MMS Android", "Allegati Google Messages"]
+
+[[parser]]
+nome = "messaggistica-android"
+script = "scripts/messaggistica.py"
+descrizione = "App di messaggistica di terze parti: WhatsApp (msgstore.db, wa.db: messaggi, chat e partecipanti, contatti, chiamate, allegati con hash dichiarato) e Telegram (cache4.db: messaggi, dialoghi, utenti, campi TL affidabili); Signal e le copie cifrate di WhatsApp (crypt14/15) solo come presenza di app e file"
+ingresso = [
+  "**/com.whatsapp{,.w4b}/databases/{msgstore,wa}.db{,-wal}",
+  "**/org.telegram.messenger{,.web}/files/cache4.db{,-wal}",
+  "**/org.thoughtcrime.securesms/databases/signal.db",
+]
+tipi = [
+  "Messaggi WhatsApp", "Chat WhatsApp", "Contatti WhatsApp", "Chiamate WhatsApp", "Allegati WhatsApp",
+  "Messaggi Telegram", "Dialoghi Telegram", "Utenti Telegram", "App di messaggistica Android",
+]
 
 [[parser]]
 nome = "chiamate-contatti-android"
@@ -37,7 +51,7 @@ tipi = ["Registro chiamate Android", "Contatti Android"]
 [[parser]]
 nome = "app-android"
 script = "scripts/app.py"
-descrizione = "Pacchetti installati (packages.xml in testo o ABX, packages.list) con date di installazione/aggiornamento; usagestats (XML fino ad Android 9, protobuf V1 di Android 10 e V2 con `mappings` di Android 11+): uso per app ed eventi"
+descrizione = "Pacchetti installati (packages.xml in testo o ABX, packages.list) con date di installazione/aggiornamento; usagestats (XML fino ad Android 9, protobuf V1 di Android 10 e V2 con `mappings` di Android 11+): uso per app, eventi, contatori dello schermo/keyguard e configurazioni"
 ingresso = [
   "**/system/packages.xml",
   "**/system/packages.list",
@@ -46,7 +60,7 @@ ingresso = [
   "**/system/usagestats/*/mappings",
   "**/system_ce/*/usagestats/mappings",
 ]
-tipi = ["Installed Programs", "Uso app Android", "Eventi uso app Android"]
+tipi = ["Installed Programs", "Uso app Android", "Eventi uso app Android", "Contatori schermo Android", "Configurazioni uso Android"]
 
 [[parser]]
 nome = "dispositivo-android"
