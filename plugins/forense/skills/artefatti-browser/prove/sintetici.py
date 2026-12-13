@@ -376,3 +376,166 @@ def crea_local_state(path: Path, local_state: dict, con_v20: bool = False) -> No
         local_state.setdefault("os_crypt", {})["app_bound_encrypted_key"] = base64_b64encode(b"APPB" + os.urandom(600))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(local_state), encoding="utf-8")
+
+
+def cifra_cookie_v20(chiave: bytes, testo: str, dominio: bytes = b"d" * 32) -> bytes:
+    """Un encrypted_value di cookie in stile v20: il chiaro porta 32 byte di hash del dominio
+    davanti al valore (come i cookie veri di Chrome 130+)."""
+    import os
+    from Crypto.Cipher import AES
+    nonce = os.urandom(12)
+    ct, tag = AES.new(chiave, AES.MODE_GCM, nonce=nonce).encrypt_and_digest(dominio + testo.encode("utf-8"))
+    return b"v20" + nonce + ct + tag
+
+
+# ============================================================ hive fittizi (SAM/SYSTEM/SECURITY) e segreti LSA
+
+class _Val:
+    __slots__ = ("name", "value")
+
+    def __init__(self, name, value):
+        self.name, self.value = name, value
+
+
+class _Key:
+    def __init__(self, valori=(), cls=""):
+        self._v = list(valori)
+        self._cls = cls
+
+    def get_values(self):
+        return self._v
+
+    def get_class_name(self):
+        return self._cls
+
+
+class _StubHive:
+    def __init__(self, keys):
+        self._k = keys
+
+    def get_key(self, path):
+        if path not in self._k:
+            raise KeyError(path)
+        return self._k[path]
+
+
+class _Ctx:
+    def __init__(self, h):
+        self.hive = h
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+LSA = r"\ControlSet001\Control\Lsa"
+CLASSI_OK = ("00112233", "44556677", "8899aabb", "ccddeeff")   # 32 hex = 16 byte (bootkey)
+
+
+def stub_system(classi=CLASSI_OK, con_select=True, manca=None):
+    keys = {}
+    if con_select:
+        keys[r"\Select"] = _Key([_Val("Current", 1)])
+    for n, c in zip(("JD", "Skew1", "GBG", "Data"), classi):
+        if n != manca:
+            keys[fr"{LSA}\{n}"] = _Key(cls=c)
+    return _StubHive(keys)
+
+
+def f_aes(bootkey):
+    """F con hashed bootkey in stile AES (Windows 10+): Key0[0]=2, DataLen@12, Salt@16:32, dati@32:64."""
+    _ = bootkey                                            # i dati sono casuali: il bootkey non serve
+    import os
+    import struct
+    key0 = bytes([2]) + bytes(11) + struct.pack("<I", 32) + os.urandom(16) + os.urandom(32)
+    return bytes(0x68) + key0
+
+
+def f_rc4(bootkey):
+    """F con hashed bootkey in stile RC4 (fino a Windows 2012R2): Key0[0]=1, salt@8:24, chiave@24:40, chk@40:56."""
+    import os
+    import hashlib
+    import struct
+    from Crypto.Cipher import ARC4
+    import credenziali_browser as cb
+    salt, hbk = os.urandom(16), os.urandom(16)
+    chk = hashlib.md5(hbk + cb._ANUM + hbk + cb._AQWERTY).digest()
+    rc4key = hashlib.md5(salt + cb._AQWERTY + bootkey + cb._ANUM).digest()
+    enc = ARC4.new(rc4key).encrypt(hbk + chk)
+    return bytes(0x68) + bytes([1]) + bytes(7) + salt + enc
+
+
+def v_blob(revision, nt_len=40):
+    import struct
+    v = bytearray(0x200)
+    struct.pack_into("<I", v, 0xA8, 0)              # offset relativo -> nt_off = 0xCC
+    struct.pack_into("<I", v, 0xAC, nt_len)
+    struct.pack_into("<H", v, 0xCC + 2, revision)   # SAM_HASH: PekID(2), Revision(2)
+    return bytes(v)
+
+
+def stub_sam(f=None, v=None, rid=1000, con_users=True):
+    keys = {}
+    if f is not None:
+        keys[r"\SAM\Domains\Account"] = _Key([_Val("F", f)])
+    if con_users and v is not None:
+        keys[fr"\SAM\Domains\Account\Users\{rid:08X}"] = _Key([_Val("V", v)])
+    return _StubHive(keys)
+
+
+def stub_completo(manca_lsa=None, f_non_bytes=False):
+    import credenziali_browser as cb
+    bk = cb.bootkey_da_system(stub_system(manca=manca_lsa))
+    keys = dict(stub_system(manca=manca_lsa)._k)
+    keys[r"\SAM\Domains\Account"] = _Key([_Val("F", 123 if f_non_bytes else f_aes(bk))])
+    keys[r"\SAM\Domains\Account\Users\000003E8"] = _Key([_Val("V", v_blob(2))])
+    return _StubHive(keys)
+
+
+def _segreto_lsa(chiave: bytes, secret: bytes) -> bytes:
+    """Crea in reverse un valore cifrato dei segreti LSA, come lo decifra _decifra_segreto_lsa."""
+    import os
+    import struct
+    from Crypto.Cipher import AES
+    import credenziali_browser as cb
+    blob = struct.pack("<I", len(secret)) + bytes(12) + secret
+    salt = os.urandom(32)
+    tmp = cb._sha256_iterato(chiave, salt)
+    enc = b""
+    for i in range(0, len(blob), 16):
+        enc += AES.new(tmp, AES.MODE_CBC, b"\x00" * 16).encrypt(blob[i:i + 16].ljust(16, b"\x00"))
+    return bytes(28) + salt + enc
+
+
+def stub_security(bootkey: bytes, machinekey: bytes, userkey: bytes) -> "_StubHive":
+    """SECURITY fittizio: PolEKList (chiave LSA) e DPAPI_SYSTEM, cifrati come i segreti veri."""
+    import os
+    lsa_key = os.urandom(32)
+    pol = bytearray(84)
+    pol[52:84] = lsa_key                                  # la chiave LSA corrente sta a 52
+    keys = {
+        r"\Policy\PolEKList": _Key([_Val("", _segreto_lsa(bootkey, bytes(pol)))]),
+        r"\Policy\Secrets\DPAPI_SYSTEM\CurrVal": _Key([_Val("", _segreto_lsa(lsa_key, bytes(4) + machinekey + userkey))]),
+    }
+    return _StubHive(keys)
+
+
+def _estratto_finto(caso, pv):
+    if pv.endswith("SYSTEM"):
+        return Path("/finto/SYSTEM")
+    if pv.endswith("SECURITY"):
+        return Path("/finto/SECURITY")
+    return None                                          # il SAM non c'è: si usa --password
+
+
+def _registro_fittizio(system_hive, security_hive):
+    import types
+
+    m = types.ModuleType("registro")
+
+    def Hive(p):
+        return _Ctx(security_hive if str(p).endswith("SECURITY") else system_hive)
+    m.Hive = Hive
+    return m

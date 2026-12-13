@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["pycryptodome>=3.20"]
 # ///
 """Prova di sqlite_browser.py con un profilo Chromium sintetico (nessun dato reale).
 
@@ -9,8 +9,16 @@
 Costruisce in una cartella temporanea un profilo Chrome e uno Edge minimi, crea un caso,
 lancia il parser dalla riga di comando (come l'orchestratore) e controlla conteggi, valori,
 date al microsecondo, un database rotto fra gli errori e un rilancio senza doppioni.
+
+C'è anche la decifratura dei cookie (catena DPAPI di lib/dpapi.py, dati sintetici):
+dalla riga di comando con la password i valori v10 e i blob DPAPI si decifrano (campo
+"Value" + etichetta "sensibile" + nota) e la v20 senza materiale di sistema resta dichiarata
+non decifrabile con il motivo; in processo, con SECURITY fittizio e master key di sistema,
+un cookie v20/App-Bound si decifra togliendo i 32 byte di hash del dominio.
 """
+import argparse
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -22,15 +30,21 @@ QUI = Path(__file__).resolve()
 RADICE_PLUGIN = QUI.parents[3]
 sys.path.insert(0, str(RADICE_PLUGIN / "lib"))
 sys.path.insert(0, str(QUI.parent))
+sys.path.insert(0, str(QUI.parents[1] / "scripts"))
 import casodb          # noqa: E402
 import sintetici as S  # noqa: E402
+from sintetici import _estratto_finto, _registro_fittizio, stub_security, stub_system  # hive fittizi
+import dpapi          # noqa: E402  catena di decifratura (modulo di supporto in lib/)
+import sqlite_browser as sb  # noqa: E402
 
 SCRIPT = QUI.parents[1] / "scripts" / "sqlite_browser.py"
 import datetime as dt  # noqa: E402
 
+PASSWORD = "Logon-DiProva-2020"       # sintetica
 
-def lancia(caso_dir: Path, ingresso: Path) -> dict:
-    r = subprocess.run(["uv", "run", str(SCRIPT), "--caso", str(caso_dir), "--ingresso", str(ingresso)],
+
+def lancia(caso_dir: Path, ingresso: Path, *extra) -> tuple[int, dict]:
+    r = subprocess.run(["uv", "run", str(SCRIPT), "--caso", str(caso_dir), "--ingresso", str(ingresso), *extra],
                        capture_output=True, text=True)
     print(r.stderr, file=sys.stderr)
     righe = [l for l in r.stdout.splitlines() if l.startswith("{")]
@@ -189,6 +203,110 @@ def prova_cifratura_cookie(td: Path) -> None:
     assert cif.get("altro") == "altro", cif
 
 
+def _cookies_db(path: Path, righe) -> Path:
+    """Un database Cookies con le righe (nome, value, encrypted_value) date."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE cookies(creation_utc INTEGER NOT NULL, host_key TEXT NOT NULL, name TEXT NOT NULL,
+            value TEXT NOT NULL, encrypted_value BLOB NOT NULL, path TEXT NOT NULL, expires_utc INTEGER NOT NULL,
+            is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, last_access_utc INTEGER NOT NULL,
+            is_persistent INTEGER NOT NULL, source_port INTEGER DEFAULT 443);
+    """)
+    for nome, val, enc in righe:
+        c.execute("INSERT INTO cookies(creation_utc,host_key,name,value,encrypted_value,path,expires_utc,"
+                  "is_secure,is_httponly,last_access_utc,is_persistent,source_port) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (S.webkit(S.D(5)), "esempio.org", nome, val, enc, "/", S.webkit(S.D(30)), 1, 0, S.webkit(S.D(6)), 1, 443))
+    c.commit()
+    c.close()
+    return path
+
+
+def prova_cookie_decifrati_cli(td: Path) -> None:
+    """Cookie v10, blob DPAPI e v20 senza materiale di sistema, dalla riga di comando con la
+    password: i primi due si decifrano (campo Value, etichetta "sensibile" e nota), la v20 resta
+    dichiarata non decifrabile con il motivo; il cookie in chiaro non è sensibile."""
+    base = td / "cli"
+    ud = base / "Users" / "mario" / "AppData" / "Local" / "Google" / "Chrome" / "User Data"
+    (ud / "Default" / "Network").mkdir(parents=True)
+    aes_key, local_state, mk64, guid = S.crea_dpapi(base, "Chrome", PASSWORD)
+    S.crea_local_state(ud / "Local State", local_state, con_v20=True)   # APPB finto: v20 non decifrabile
+    _cookies_db(ud / "Default" / "Network" / "Cookies", [
+        ("chiaro", "abc123", b""),
+        ("v10", "", S.cifra_v10(aes_key, "valore-v10")),
+        ("dpapi", "", b"DPAPI" + S.cifra_blob_dpapi(mk64, guid, b"valore-dpapi")),
+        ("v20", "", b"v20" + b"\x00" * 40),
+    ])
+
+    caso_dir = base / "caso"
+    casodb.apri(caso_dir, crea=True).chiudi()
+    rc, riep = lancia(caso_dir, base, "--password", PASSWORD, "--sid", S.SID_PROVA)
+    assert rc == 0 and riep["stato"] == "riuscita", riep
+    print("nota:", riep["nota"])
+    assert "cookie cifrati: 3" in (riep["nota"] or ""), riep["nota"]
+    assert "decifrati: 2" in (riep["nota"] or ""), riep["nota"]
+    assert "non decifrati: 1" in (riep["nota"] or ""), riep["nota"]
+
+    con = casodb.apri(caso_dir).db
+    cookie = {k["Name"]: k for k in valori_tipo(con, "Chrome Cookies")}
+    n_sens = con.execute("SELECT count(*) FROM etichetta WHERE etichetta='sensibile'").fetchone()[0]
+    con.close()
+    assert cookie["chiaro"]["Value"] == "abc123", cookie["chiaro"]
+    assert cookie["v10"]["Value"] == "valore-v10", cookie["v10"]
+    assert cookie["v10"]["Stato decifratura"] == "decifrata (v10)", cookie["v10"]
+    assert cookie["dpapi"]["Value"] == "valore-dpapi", cookie["dpapi"]
+    assert cookie["dpapi"]["Stato decifratura"] == "decifrata (blob DPAPI)", cookie["dpapi"]
+    v20 = cookie["v20"]
+    assert "Value" not in v20, f"la v20 senza materiale di sistema non doveva decifrarsi: {v20}"
+    assert v20["Stato decifratura"].startswith("v20/App-Bound non decifrabile"), v20
+    assert "master key di sistema" in v20["Stato decifratura"], v20     # il motivo è dichiarato
+    assert n_sens == 2, f"solo i due cookie decifrati sono sensibili: {n_sens}"
+
+
+def prova_cookie_v20_in_processo(td: Path) -> None:
+    """Catena v20/App-Bound completa, in processo: SECURITY fittizio (chiave LSA e DPAPI_SYSTEM),
+    master key di sistema e chiave KSP su disco (livello 4), cookie v20 decifrato togliendo i
+    32 byte di hash del dominio davanti al valore."""
+    base = td / "v20"
+    ud = base / "Users" / "mario" / "AppData" / "Local" / "Google" / "Chrome" / "User Data"
+    (ud / "Default" / "Network").mkdir(parents=True)
+    userkey, machinekey = os.urandom(20), os.urandom(20)
+    aes_key, local_state, mk64, guid = S.crea_dpapi(base, "Chrome", PASSWORD)
+    browser_key, appb = S.crea_v20(base, mk64, guid, userkey, flag=4)
+    local_state["os_crypt"]["app_bound_encrypted_key"] = appb
+    S.crea_local_state(ud / "Local State", local_state)
+    cookies = _cookies_db(ud / "Default" / "Network" / "Cookies", [
+        ("v10", "", S.cifra_v10(aes_key, "valore-v10")),
+        ("v20", "", S.cifra_cookie_v20(browser_key, "valore-v20")),
+    ])
+
+    caso_dir = td / "caso_v20"
+    casodb.apri(caso_dir, crea=True).chiudi()
+    caso = casodb.apri(caso_dir)
+    es = caso.inizia_esecuzione(fase="parser", parser="sqlite-browser", versione="2.0", ambito="x")
+    bootkey = dpapi.bootkey_da_system(stub_system())
+    orig_estratto = dpapi._estratto
+    dpapi._estratto = _estratto_finto
+    sys.modules["registro"] = _registro_fittizio(stub_system(), stub_security(bootkey, machinekey, userkey))
+    try:
+        sb.elabora(caso, es, [cookies], argparse.Namespace(password=PASSWORD, hash_nt=None,
+                                                          sid=S.SID_PROVA, rid=1000, copia_shadow=None))
+    finally:
+        sys.modules.pop("registro", None)
+        dpapi._estratto = orig_estratto
+    cookie = {k["Name"]: k for k in valori_tipo(caso.db, "Chrome Cookies")}
+    assert cookie["v10"]["Value"] == "valore-v10", cookie["v10"]
+    v20 = cookie["v20"]
+    assert v20["Value"] == "valore-v20", v20          # i 32 byte di hash del dominio sono tolti
+    assert v20["Stato decifratura"] == "decifrata (v20/App-Bound)", v20
+    assert "decifrati: 2" in (es.nota or ""), es.nota
+    n_sens = caso.db.execute("SELECT count(*) FROM etichetta WHERE etichetta='sensibile'").fetchone()[0]
+    assert n_sens == 2, n_sens
+    print("livello 4: cookie v20 decifrato")
+    es.chiudi()
+    caso.chiudi()
+
+
 def prova_addresses_e_nap(td: Path) -> None:
     """Web Data con lo schema recente (tabella `addresses`), e Network Action Predictor in due forme da saltare
     (tabella assente; tabella presente senza le colonne richieste): copre i rispettivi rami di uscita anticipata."""
@@ -344,6 +462,9 @@ def main() -> int:
         prova_cifratura_cookie(td)
         prova_addresses_e_nap(td)
         prova_history_schema_minimo(td)
+        # decifratura dei cookie (catena DPAPI sintetica)
+        prova_cookie_decifrati_cli(td)
+        prova_cookie_v20_in_processo(td)
     print("OK prova_sqlite_browser")
     return 0
 

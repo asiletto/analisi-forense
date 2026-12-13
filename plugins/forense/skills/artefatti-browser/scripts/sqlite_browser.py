@@ -1,10 +1,10 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["pycryptodome>=3.20", "regipy>=6"]
 # ///
 """Parser dei database SQLite dei profili dei browser Chromium (Chrome ed Edge).
 
-    uv run sqlite_browser.py --caso CASO --ingresso CASO/estratti/P3 [--copia-shadow N]
+    uv run sqlite_browser.py --caso CASO --ingresso CASO/estratti/P3 [--copia-shadow N] [--password SEGRETO]
 
 Legge i database del profilo (sono SQLite, ammessi all'estrazione: non sono eseguibili) e
 produce un hit per record. Un file solo = un parser: lo stesso script gestisce History,
@@ -22,12 +22,20 @@ Tipi prodotti (nomi dello strumento di riferimento), con prefisso "Chrome " o "E
   Top Sites            (top_sites)             Shortcuts          (omni_box_shortcuts)
 Più il tipo nostro "<Browser> Network Action Predictor" (gruppo Nostri).
 
-Le PASSWORD (logins) e la loro decifratura sono in credenziali_browser.py.
+Le PASSWORD (logins) sono in credenziali_browser.py; qui si decifrano i COOKIE.
 
-Decifratura. I valori cifrati (cookie `encrypted_value`, carte di pagamento) NON vengono
-decifrati qui: serve la catena DPAPI (vedi credenziali_browser.py). Per i cookie il campo
-"Value" porta il valore in chiaro quando presente (colonna `value`); quando il valore è
-cifrato, "Value" resta vuoto e il campo nostro "Cifratura" dice il prefisso (v10/v11/v20).
+Decifratura dei cookie. Il valore cifrato (colonna encrypted_value) si decifra con la catena
+DPAPI del modulo di supporto lib/dpapi.py (la stessa di credenziali_browser.py): v10/v11 con
+la chiave AES dell'utente (Local State + master key DPAPI), v20/App-Bound con la chiave del
+browser (bootkey, chiave LSA, DPAPI_SYSTEM, master key di sistema, chiavi KSP), i blob DPAPI
+con le master key dell'utente. Il chiaro delle v20 porta 32 byte di hash del dominio davanti
+al valore: si tolgono. Serve il segreto dell'utente (--password o --hash-nt, oppure la chiave
+password_utente del caso) per le master key utente, e il materiale di sistema (ausiliari
+SAM/SYSTEM/SECURITY) per le v20. Il valore decifrato è SENSIBILE: va nel campo "Value"
+solo se decifrato, con etichetta "sensibile"; quando non si decifra, "Value" resta vuoto e
+il campo nostro "Stato decifratura" dice perché. La preparazione avviene solo se un file
+Cookies ha valori cifrati, una volta per profilo (cartella User Data) e una volta sola per
+il materiale di sistema. Le carte di pagamento di Web Data NON si decifrano qui.
 
 Date. Tutte le date Chromium sono WebKit (microsecondi dal 1601, UTC): nessuna in ora locale.
 
@@ -40,7 +48,10 @@ contenuti). Le voci ricavate per carving dallo spazio non allocato non sono repl
 Autofill Profiles: lo schema recente (tabella `addresses` + `address_type_tokens`) è letto
 in modo ridotto (etichetta e data); lo schema vecchio (`autofill_profiles`) per intero.
 Estensioni, segnalibri e preferenze sono in file JSON non estraibili: vedi flusso_browser.py.
+I file "Extension Cookies" e "Safe Browsing Cookies" (stesso formato) non sono in ingresso
+in parser.toml e non vengono letti.
 """
+import argparse
 import sys
 import tempfile
 import shutil
@@ -52,7 +63,9 @@ import tempo                  # noqa: E402
 import casodb                 # noqa: E402
 from casodb import Campo, Posizione      # noqa: E402
 
-VERSIONE = "1.0"
+import dpapi                  # noqa: E402  catena di decifratura DPAPI e v20 (modulo di supporto in lib/)
+
+VERSIONE = "2.0"
 UTC = " Date/Time - UTC (yyyy-mm-dd)"
 
 # ------------------------------------------------------------------ tipi di transizione e sorgente (Chromium)
@@ -93,6 +106,87 @@ def prefisso_cifratura(blob) -> str | None:
     if b[:4] == b"\x01\x00\x00\x00":           # blob DPAPI grezzo
         return "DPAPI"
     return "altro"
+
+
+# ------------------------------------------------------------------ decifratura dei cookie (catena in lib/dpapi.py)
+
+class DecifratoreCookie:
+    """La catena di decifratura dei cookie (modulo lib/dpapi.py). Il materiale (Local State,
+    master key, chiavi) si prepara solo se serve, una volta per profilo (cartella User Data,
+    condivisa dai file Cookies dello stesso profilo); quello di sistema per le v20 una volta
+    sola per elaborazione."""
+
+    def __init__(self, caso, es, args):
+        self.caso, self.es = caso, es
+        self.segreti, self.sid_utente, hash_nt = dpapi.ricava_segreti(caso, args, es)
+        if not self.sid_utente:
+            self.sid_utente = dpapi._sid_da_protect(caso)
+        if hash_nt:
+            es.avviso(f"hash NT dell'utente (RID {args.rid}) ricavato dal SAM: {len(hash_nt)//2} byte "
+                      "(usabile per le master key utente; il valore non viene salvato)", dove="SAM")
+        self.v20_sistema = None            # (master key di sistema, chiavi KSP, nota): una volta per elaborazione
+        self.profili: dict[tuple, dict] = {}
+
+    def per_profilo(self, percorso: Path, sid) -> dict:
+        """Il materiale di decifratura del profilo che contiene il file Cookies (con cache)."""
+        ud = dpapi._cartella_user_data(percorso)
+        if ud is not None:
+            chiave = ("disco", str(ud))
+        else:
+            chiave = ("volume", dpapi.base_user_data_volume(self.caso, sid) or str(percorso))
+        if chiave not in self.profili:
+            self.profili[chiave] = self._prepara(percorso, sid)
+        return self.profili[chiave]
+
+    def _prepara(self, percorso: Path, sid) -> dict:
+        try:
+            ls = dpapi.carica_local_state(percorso, self.caso, self.es, sid)
+            mkeys = dpapi.carica_masterkeys(percorso, self.caso, self.es, sid, self.sid_utente)
+            esito_sblocco = dpapi.sblocca_masterkeys(mkeys, self.sid_utente, self.segreti, self.es) if mkeys else None
+            chiave_aes, stato_v20 = (dpapi.chiave_aes_da_local_state(ls, mkeys, self.es) if ls
+                                     else (None, "Local State assente"))
+            chiave_v20 = None
+            if ls and (ls.get("os_crypt") or {}).get("app_bound_encrypted_key"):
+                if self.v20_sistema is None:                     # materiale di sistema: una volta per elaborazione
+                    self.v20_sistema = dpapi.prepara_v20_sistema(self.caso, self.es, percorso)
+                mks_sistema, chiavi_ksp, nota_sistema = self.v20_sistema
+                if mks_sistema:
+                    chiave_v20, stato_v20 = dpapi.chiave_browser_v20(ls, mks_sistema, mkeys, chiavi_ksp)
+                else:
+                    stato_v20 = nota_sistema
+            return {"mkeys": mkeys, "chiave_aes": chiave_aes, "chiave_v20": chiave_v20,
+                    "stato_v20": stato_v20, "esito_sblocco": esito_sblocco}
+        except Exception as e:
+            self.es.errore("preparazione della decifratura dei cookie non riuscita",
+                           sorgente_id=sid, dove=percorso.name, eccezione=e)
+            return {"mkeys": {}, "chiave_aes": None, "chiave_v20": None,
+                    "stato_v20": "errore nella preparazione", "esito_sblocco": None}
+
+
+def decifra_valore_cookie(m: dict, ev: bytes, cif: str) -> tuple[str | None, str]:
+    """Decifra un encrypted_value con il materiale del profilo (vedi DecifratoreCookie).
+    Restituisce (valore in chiaro o None, stato)."""
+    if cif in ("v10", "v11"):
+        if m["chiave_aes"]:
+            chiaro = dpapi.decifra_aes_gcm(m["chiave_aes"], ev)
+            if chiaro is not None:
+                return chiaro.decode("utf-8", "replace"), f"decifrata ({cif})"
+            return None, f"chiave {cif} presente ma decifratura fallita"
+        return None, "chiave AES non disponibile: " + (m["esito_sblocco"] or "master key utente non sbloccata (segreto ignoto)")
+    if cif == "v20":
+        if m["chiave_v20"]:
+            chiaro = dpapi.decifra_aes_gcm(m["chiave_v20"], ev)
+            if chiaro is not None:
+                chiaro = chiaro[32:] if len(chiaro) > 32 else chiaro     # 32 byte di hash del dominio davanti
+                return (chiaro.decode("utf-8", "replace") or None), "decifrata (v20/App-Bound)"
+            return None, "chiave v20 presente ma decifratura del valore fallita"
+        return None, "v20/App-Bound non decifrabile: " + m["stato_v20"]
+    # blob DPAPI (prefisso "DPAPI" o blob grezzo)
+    pv = ev[5:] if ev[:5] == b"DPAPI" else ev
+    dec = dpapi.decifra_blob_dpapi(pv, m["mkeys"]) if m["mkeys"] else None
+    if dec is not None:
+        return dec.decode("utf-8", "replace"), "decifrata (blob DPAPI)"
+    return None, "blob DPAPI: master key utente non sbloccata"
 
 
 # ------------------------------------------------------------------ lettura dei database (con WAL)
@@ -188,7 +282,7 @@ def _campi_keyword():
 def _campi_cookies():
     return [Campo("Host", "testo", ruolo="host"),
             Campo("Name", "testo"),
-            Campo("Value", "testo", descrizione="valore in chiaro se presente; vuoto se cifrato"),
+            Campo("Value", "testo", descrizione="SENSIBILE: valore in chiaro se presente, o decifrato se possibile"),
             Campo("Accessed" + UTC, "data", ruolo="data_accesso"),
             Campo("Created" + UTC, "data", ruolo="data_creazione"),
             Campo("Expiration" + UTC, "data", ruolo="data_scadenza"),
@@ -198,7 +292,9 @@ def _campi_cookies():
             Campo("Is Persistent", "intero", descrizione="campo nostro"),
             Campo("Source Port", "intero", descrizione="campo nostro"),
             Campo("Cifratura", "testo", in_impronta=False,
-                  descrizione="prefisso del valore cifrato quando Value è vuoto (v10/v11/v20/DPAPI; campo nostro)")]
+                  descrizione="prefisso del valore cifrato quando il valore non è in chiaro (v10/v11/v20/DPAPI; campo nostro)"),
+            Campo("Stato decifratura", "testo", in_impronta=False,
+                  descrizione="esito della decifratura del valore cifrato, con il motivo se non decifrabile (campo nostro)")]
 
 
 def _campi_autofill():
@@ -327,17 +423,26 @@ def _stato_download(s):
 
 
 def leggi_cookies(db: Database, es, sid):
+    # materiale di decifratura predisposto da elabora() quando il file ha valori cifrati
+    materiale = getattr(db, "chiavi_cookie", None)
     for r in db.con.execute("SELECT rowid AS rid, * FROM cookies"):
         d = dict(r)
         val = d.get("value") or ""
-        cif = prefisso_cifratura(d.get("encrypted_value")) if not val else None
+        valore, cif, stato = val or None, None, None
+        if not val:
+            ev = d.get("encrypted_value")
+            cif = prefisso_cifratura(ev)
+            if cif in ("v10", "v11", "v20", "DPAPI") and materiale is not None:
+                valore, stato = decifra_valore_cookie(materiale, bytes(ev), cif)
+            elif cif:
+                stato = "valore cifrato non decifrabile: materiale non disponibile"
         yield ("cookies", {
-            "Host": d.get("host_key"), "Name": d.get("name"), "Value": val or None,
+            "Host": d.get("host_key"), "Name": d.get("name"), "Value": valore,
             "Accessed" + UTC: _w(d.get("last_access_utc")), "Created" + UTC: _w(d.get("creation_utc")),
             "Expiration" + UTC: _w(d.get("expires_utc")), "Path": d.get("path"),
             "Is Secure": d.get("is_secure"), "Is HttpOnly": d.get("is_httponly"),
             "Is Persistent": d.get("is_persistent"), "Source Port": d.get("source_port"),
-            "Cifratura": cif},
+            "Cifratura": cif, "Stato decifratura": stato},
             "tabella_riga", f"cookies(rowid: {d['rid']})", d["rid"])
 
 
@@ -459,6 +564,10 @@ def browser_del_percorso(percorso: Path) -> str:
 
 def elabora(caso, es, file, args):
     cache_tipi: dict[str, object] = {}
+    decifratore = None                     # catena dei cookie (lib/dpapi.py), creata al primo file utile
+    etichette: list[tuple[int, str]] = []  # (hit_id, nota): applicate dopo es.scrivi (vincolo FK)
+    cookie_cifrati = cookie_decifrati = 0
+    motivi: dict[str, int] = {}            # stato -> quante volte, per il motivo dominante nella nota
 
     def tipo_per(browser, chiave, mappa):
         suffisso, gruppo, fabbrica = mappa[chiave]
@@ -479,19 +588,56 @@ def elabora(caso, es, file, args):
         lettore, mappa = FAMIGLIE[fam]
         try:
             with Database(percorso, caso, es, sid) as db:
+                # cookie: prepara la catena di decifratura solo se ci sono valori cifrati
+                if fam == "Cookies" and "cookies" in db.tabelle() and "encrypted_value" in db.colonne("cookies"):
+                    n_cif = db.con.execute("SELECT count(*) FROM cookies WHERE encrypted_value IS NOT NULL "
+                                           "AND length(encrypted_value) > 0").fetchone()[0]
+                    if n_cif:
+                        if decifratore is None:
+                            decifratore = DecifratoreCookie(caso, es, args)
+                        db.chiavi_cookie = decifratore.per_profilo(percorso, sid)
                 for chiave, valori, pos, valpos, scost in lettore(db, es, sid):
                     try:
-                        es.hit(tipo_per(browser, chiave, mappa), valori, sid,
-                               posizione=pos, valore_posizione=valpos, scostamento=scost)
+                        hid = es.hit(tipo_per(browser, chiave, mappa), valori, sid,
+                                     posizione=pos, valore_posizione=valpos, scostamento=scost)
                     except casodb.ErroreCaso:
                         raise
                     except Exception as e:
                         es.errore("record non scritto", sorgente_id=sid, dove=f"{nome_file}:{valpos}", eccezione=e)
+                        continue
+                    if chiave == "cookies" and valori.get("Cifratura"):
+                        cookie_cifrati += 1
+                        stato = valori.get("Stato decifratura") or ""
+                        if stato.startswith("decifrata"):
+                            if valori.get("Value") is not None:
+                                cookie_decifrati += 1
+                                etichette.append((hid, "cookie decifrato"))
+                        elif stato:
+                            motivi[stato] = motivi.get(stato, 0) + 1
         except casodb.ErroreCaso:
             raise
         except Exception as e:
             es.errore("database illeggibile", sorgente_id=sid, dove=nome_file, eccezione=e)
 
+    if cookie_cifrati:
+        pezzi = [f"cookie cifrati: {cookie_cifrati}", f"decifrati: {cookie_decifrati}"]
+        restanti = cookie_cifrati - cookie_decifrati
+        if restanti:
+            motivo = max(motivi, key=motivi.get) if motivi else "motivo ignoto"
+            pezzi.append(f"non decifrati: {restanti} ({motivo})")
+        es.nota = "; ".join(pezzi)
+    # le etichette si applicano dopo aver scritto gli hit (vincolo FK su hit_id)
+    es.scrivi()
+    for hid, nota in etichette:
+        caso.etichetta("sensibile", hit_id=hid, nota=nota)
+
+
+def aggiungi(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("--password", default=None, help="password di logon dell'utente (per decifrare i cookie; mai scritta nei file)")
+    ap.add_argument("--hash-nt", default=None, help="hash NT dell'utente in esadecimale (alternativo a --password)")
+    ap.add_argument("--sid", default=None, help="SID dell'utente (per la derivazione DPAPI); di norma dal caso")
+    ap.add_argument("--rid", type=int, default=1000, help="RID dell'utente nel SAM (predefinito 1000)")
+
 
 if __name__ == "__main__":
-    sys.exit(parser_comune.avvia(__file__, elabora, versione=VERSIONE))
+    sys.exit(parser_comune.avvia(__file__, elabora, versione=VERSIONE, aggiungi_argomenti=aggiungi))

@@ -50,7 +50,11 @@ sys.path.insert(0, str(QUI.parent))
 sys.path.insert(0, str(QUI.parents[1] / "scripts"))
 import casodb          # noqa: E402
 import sintetici as S  # noqa: E402
-import credenziali_browser as cb  # noqa: E402
+from sintetici import (          # hive fittizi e builder dei segreti sintetici (modulo di aiuto delle prove)
+    _Val, _Key, _StubHive, _Ctx, CLASSI_OK, LSA, stub_system, f_aes, f_rc4, v_blob, stub_sam,
+    stub_completo, _segreto_lsa, stub_security, _estratto_finto, _registro_fittizio)
+import dpapi           # noqa: E402
+import credenziali_browser as cb  # noqa: E402  re-esporta la catena di dpapi (vedi lib/dpapi.py)
 
 SCRIPT = QUI.parents[1] / "scripts" / "credenziali_browser.py"
 
@@ -142,125 +146,7 @@ def prove_riga_di_comando(td: Path) -> None:
     assert not dec3, f"con password sbagliata non si doveva decifrare nulla: {dec3}"
 
 
-# ============================================================ hive fittizi (SAM/SYSTEM/SECURITY)
-
-class _Val:
-    __slots__ = ("name", "value")
-
-    def __init__(self, name, value):
-        self.name, self.value = name, value
-
-
-class _Key:
-    def __init__(self, valori=(), cls=""):
-        self._v = list(valori)
-        self._cls = cls
-
-    def get_values(self):
-        return self._v
-
-    def get_class_name(self):
-        return self._cls
-
-
-class _StubHive:
-    def __init__(self, keys):
-        self._k = keys
-
-    def get_key(self, path):
-        if path not in self._k:
-            raise KeyError(path)
-        return self._k[path]
-
-
-class _Ctx:
-    def __init__(self, h):
-        self.hive = h
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-LSA = r"\ControlSet001\Control\Lsa"
-CLASSI_OK = ("00112233", "44556677", "8899aabb", "ccddeeff")   # 32 hex = 16 byte (bootkey)
-
-
-def stub_system(classi=CLASSI_OK, con_select=True, manca=None):
-    keys = {}
-    if con_select:
-        keys[r"\Select"] = _Key([_Val("Current", 1)])
-    for n, c in zip(("JD", "Skew1", "GBG", "Data"), classi):
-        if n != manca:
-            keys[fr"{LSA}\{n}"] = _Key(cls=c)
-    return _StubHive(keys)
-
-
-def f_aes(bootkey):
-    """F con hashed bootkey in stile AES (Windows 10+): Key0[0]=2, DataLen@12, Salt@16:32, dati@32:64."""
-    _ = bootkey                                            # i dati sono casuali: il bootkey non serve
-    key0 = bytes([2]) + bytes(11) + struct.pack("<I", 32) + os.urandom(16) + os.urandom(32)
-    return bytes(0x68) + key0
-
-
-def f_rc4(bootkey):
-    """F con hashed bootkey in stile RC4 (fino a Windows 2012R2): Key0[0]=1, salt@8:24, chiave@24:40, chk@40:56."""
-    salt, hbk = os.urandom(16), os.urandom(16)
-    chk = hashlib.md5(hbk + cb._ANUM + hbk + cb._AQWERTY).digest()
-    rc4key = hashlib.md5(salt + cb._AQWERTY + bootkey + cb._ANUM).digest()
-    enc = ARC4.new(rc4key).encrypt(hbk + chk)
-    return bytes(0x68) + bytes([1]) + bytes(7) + salt + enc
-
-
-def v_blob(revision, nt_len=40):
-    v = bytearray(0x200)
-    struct.pack_into("<I", v, 0xA8, 0)              # offset relativo -> nt_off = 0xCC
-    struct.pack_into("<I", v, 0xAC, nt_len)
-    struct.pack_into("<H", v, 0xCC + 2, revision)   # SAM_HASH: PekID(2), Revision(2)
-    return bytes(v)
-
-
-def stub_sam(f=None, v=None, rid=1000, con_users=True):
-    keys = {}
-    if f is not None:
-        keys[r"\SAM\Domains\Account"] = _Key([_Val("F", f)])
-    if con_users and v is not None:
-        keys[fr"\SAM\Domains\Account\Users\{rid:08X}"] = _Key([_Val("V", v)])
-    return _StubHive(keys)
-
-
-def stub_completo(manca_lsa=None, f_non_bytes=False):
-    bk = cb.bootkey_da_system(stub_system(manca=manca_lsa))
-    keys = dict(stub_system(manca=manca_lsa)._k)
-    keys[r"\SAM\Domains\Account"] = _Key([_Val("F", 123 if f_non_bytes else f_aes(bk))])
-    keys[r"\SAM\Domains\Account\Users\000003E8"] = _Key([_Val("V", v_blob(2))])
-    return _StubHive(keys)
-
-
-def _segreto_lsa(chiave: bytes, secret: bytes) -> bytes:
-    """Crea in reverse un valore cifrato dei segreti LSA, come lo decifra _decifra_segreto_lsa."""
-    blob = struct.pack("<I", len(secret)) + bytes(12) + secret
-    salt = os.urandom(32)
-    tmp = cb._sha256_iterato(chiave, salt)
-    enc = b""
-    for i in range(0, len(blob), 16):
-        enc += AES.new(tmp, AES.MODE_CBC, b"\x00" * 16).encrypt(blob[i:i + 16].ljust(16, b"\x00"))
-    return bytes(28) + salt + enc
-
-
-def stub_security(bootkey: bytes, machinekey: bytes, userkey: bytes) -> _StubHive:
-    """SECURITY fittizio: PolEKList (chiave LSA) e DPAPI_SYSTEM, cifrati come i segreti veri."""
-    lsa_key = os.urandom(32)
-    pol = bytearray(84)
-    pol[52:84] = lsa_key                                  # la chiave LSA corrente sta a 52
-    keys = {
-        r"\Policy\PolEKList": _Key([_Val("", _segreto_lsa(bootkey, bytes(pol)))]),
-        r"\Policy\Secrets\DPAPI_SYSTEM\CurrVal": _Key([_Val("", _segreto_lsa(lsa_key, bytes(4) + machinekey + userkey))]),
-    }
-    return _StubHive(keys)
-
+# ============================================================ hive fittizi: in sintetici.py (condivisi con prova_sqlite_browser)
 
 def prove_sam():
     # bootkey: percorso normale, Select assente (cur=1), una chiave Lsa assente, class name non esadecimale
@@ -293,8 +179,8 @@ def prove_hash_nt_da_sam(td: Path):
     caso = apri_caso(td, "caso_sam")
     es = caso.inizia_esecuzione(fase="parser", parser="credenziali-browser", versione="2.0", ambito="x")
     args = argparse.Namespace(rid=1000)
-    orig_estratto = cb._estratto
-    cb._estratto = lambda caso, pv: Path("/dev/null")       # SAM e SYSTEM "presenti"
+    orig_estratto = dpapi._estratto
+    dpapi._estratto = lambda caso, pv: Path("/dev/null")    # SAM e SYSTEM "presenti"
 
     fittizio = types.ModuleType("registro")
     sys.modules["registro"] = fittizio
@@ -316,19 +202,19 @@ def prove_hash_nt_da_sam(td: Path):
         fittizio.Hive = boom
         assert cb._hash_nt_da_sam(caso, args, es) is None
     finally:
-        cb._estratto = orig_estratto
+        dpapi._estratto = orig_estratto
         sys.modules.pop("registro", None)
     es.chiudi()
 
     # ricava_segreti: hash NT ricavato dal SAM (ramo "nt truthy")
     es2 = caso.inizia_esecuzione(fase="parser", parser="credenziali-browser", versione="2.0", ambito="y")
-    orig_hn = cb._hash_nt_da_sam
-    cb._hash_nt_da_sam = lambda c, a, e: b"\x11" * 16
+    orig_hn = dpapi._hash_nt_da_sam
+    dpapi._hash_nt_da_sam = lambda c, a, e: b"\x11" * 16
     try:
         _seg, _sidu, hnt = cb.ricava_segreti(caso, fai_args(sid=S.SID_PROVA), es2)
         assert hnt == "11" * 16, hnt
     finally:
-        cb._hash_nt_da_sam = orig_hn
+        dpapi._hash_nt_da_sam = orig_hn
     es2.chiudi()
     caso.chiudi()
 
@@ -438,38 +324,21 @@ def profilo_v20(td: Path, flag: int, userkey: bytes):
     return base, login
 
 
-def _estratto_finto(caso, pv):
-    if pv.endswith("SYSTEM"):
-        return Path("/finto/SYSTEM")
-    if pv.endswith("SECURITY"):
-        return Path("/finto/SECURITY")
-    return None                                          # il SAM non c'è: si usa --password
-
-
-def _registro_fittizio(system_hive, security_hive):
-    m = types.ModuleType("registro")
-
-    def Hive(p):
-        return _Ctx(security_hive if str(p).endswith("SECURITY") else system_hive)
-    m.Hive = Hive
-    return m
-
-
 def prove_v20(td: Path):
     bootkey = cb.bootkey_da_system(stub_system())
-    orig_estratto = cb._estratto
+    orig_estratto = dpapi._estratto
     for flag in (1, 2, 3, 4):                            # i quattro livelli di protezione
             userkey, machinekey = os.urandom(20), os.urandom(20)
             base, login = profilo_v20(td, flag, userkey)
             security = stub_security(bootkey, machinekey, userkey)
             caso = apri_caso(td, f"caso_v20_{flag}")
-            cb._estratto = _estratto_finto
+            dpapi._estratto = _estratto_finto
             sys.modules["registro"] = _registro_fittizio(stub_system(), security)
             try:
                 elabora_su(caso, [login], password=PASSWORD, sid=S.SID_PROVA)
             finally:
                 sys.modules.pop("registro", None)
-                cb._estratto = orig_estratto
+                dpapi._estratto = orig_estratto
             logins = valori_tipo(caso.db, "Chrome Logins")
             assert len(logins) == 2, (flag, logins)
             per_utente = {l["User Name"]: l for l in logins}
@@ -480,7 +349,7 @@ def prove_v20(td: Path):
             assert {p["Password/Token"] for p in pt} == {"pw-v10", "pw-v20"}, (flag, pt)
             caso.chiudi()
             print(f"livello {flag}: v20 decifrata")
-    cb._estratto = orig_estratto
+    dpapi._estratto = orig_estratto
 
 
 # ============================================================ 3. lettura di Local State / master key
@@ -548,7 +417,7 @@ def prove_lettura(td: Path):
     sidr = caso.aggiungi_sorgente("file", pref + guid_rotto)
     mk_file = _master_key_file(guid_valido)
     mk_rotto = bytes(12) + b"\x00\xd8" * 36 + bytes(128)    # surrogati spaiati nel GUID: MasterKey solleva
-    orig = cb._leggi_dall_immagine
+    orig = dpapi._leggi_dall_immagine
 
     def _finto_leggi(caso, s):
         if s == sidg:
@@ -556,7 +425,7 @@ def prove_lettura(td: Path):
         if s == sidr:
             return mk_rotto
         return b"corto"                                      # sidc e altri: troppo corto (< 128)
-    cb._leggi_dall_immagine = _finto_leggi
+    dpapi._leggi_dall_immagine = _finto_leggi
     try:
         login4 = td / "flusso_mk" / "Users" / "mario" / "Login Data"
         login4.parent.mkdir(parents=True)
@@ -565,7 +434,7 @@ def prove_lettura(td: Path):
         mkeys = cb.carica_masterkeys(login4, caso, None, sid4, S.SID_PROVA)
         assert guid_valido.lower() in mkeys, mkeys
     finally:
-        cb._leggi_dall_immagine = orig
+        dpapi._leggi_dall_immagine = orig
 
     # carica_masterkeys_sistema: ramo "in flusso" (nessun Windows/ sul disco): nome non-GUID scartato,
     # file troppo corto scartato, file valido caricato
@@ -576,12 +445,12 @@ def prove_lettura(td: Path):
     caso.aggiungi_sorgente("file", pref_s + "Preferred")
     sidgs = caso.aggiungi_sorgente("file", pref_s + guid_sys)
     sidsc = caso.aggiungi_sorgente("file", pref_s + "S-1-5-18/User/" + cb._guid_bytes_a_stringa(os.urandom(16)))
-    cb._leggi_dall_immagine = lambda c, s: mk_sys_file if s == sidgs else b"corto"
+    dpapi._leggi_dall_immagine = lambda c, s: mk_sys_file if s == sidgs else b"corto"
     try:
         mks = cb.carica_masterkeys_sistema(caso, plain)
         assert guid_sys.lower() in mks, mks
     finally:
-        cb._leggi_dall_immagine = orig
+        dpapi._leggi_dall_immagine = orig
 
     # carica_chiavi_ksp: dal disco (file senza blob, con una chiave RSA2, con la chiave KDBM utile)
     base = td / "ksp_base"
@@ -684,12 +553,12 @@ def prove_elabora(td: Path):
 
     # preparazione della decifratura che solleva: carica_masterkeys sostituita con una che lancia
     caso = apri_caso(td, "caso_prep")
-    orig = cb.carica_masterkeys
-    cb.carica_masterkeys = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ko"))
+    orig = dpapi.carica_masterkeys
+    dpapi.carica_masterkeys = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ko"))
     try:
         elabora_su(caso, [login], password=PASSWORD, sid=S.SID_PROVA)
     finally:
-        cb.carica_masterkeys = orig
+        dpapi.carica_masterkeys = orig
     errori = [r[0] for r in caso.db.execute("SELECT messaggio FROM v_errori WHERE livello='errore'")]
     assert any("preparazione" in m for m in errori), errori
     caso.chiudi()

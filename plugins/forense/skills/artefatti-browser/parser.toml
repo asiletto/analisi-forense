@@ -10,13 +10,13 @@
 #
 # Local State, Preferences, Secure Preferences, Bookmarks (JSON), le master key DPAPI (Protect
 # dell'utente e di sistema) e i file SystemKeys NON sono di un tipo ammesso da immagine.classifica,
-# quindi non vengono estratti: credenziali-browser e flusso-browser li leggono in flusso
-# dall'immagine. Vedi references/browser.md.
+# quindi non vengono estratti: credenziali-browser, sqlite-browser (per decifrare i cookie) e
+# flusso-browser li leggono in flusso dall'immagine. Vedi references/browser.md.
 
 [[parser]]
 nome = "sqlite-browser"
 script = "scripts/sqlite_browser.py"
-descrizione = "Database SQLite dei profili Chrome/Edge: cronologia, visite, download, ricerche, cookie, compilazione automatica, favicon, Top Sites, Shortcuts, Network Action Predictor"
+descrizione = "Database SQLite dei profili Chrome/Edge: cronologia, visite, download, ricerche, cookie (valori cifrati v10/v11/v20 decifrati con la catena DPAPI quando il materiale e il segreto dell'utente sono disponibili), compilazione automatica, favicon, Top Sites, Shortcuts, Network Action Predictor"
 ingresso = [
   "Users/*/AppData/Local/Google/Chrome/User Data/*/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor}{,-wal}",
   "Users/*/AppData/Local/Google/Chrome/User Data/*/Network/Cookies{,-wal}",
@@ -43,6 +43,13 @@ tipi = [
   "Edge Shortcuts", "Edge Network Action Predictor",
   "Samsung Internet Web History", "Samsung Internet Web Visits", "Samsung Internet Downloads", "Samsung Internet Keyword Search Terms", "Samsung Internet Cookies",
   "Samsung Internet Autofill", "Samsung Internet Autofill Profiles", "Samsung Internet FavIcons", "Samsung Internet Top Sites", "Samsung Internet Shortcuts", "Samsung Internet Network Action Predictor",
+]
+# per la decifratura dei cookie v20/App-Bound: come credenziali-browser (il materiale di sistema
+# si prepara una volta sola per elaborazione, e solo se un file Cookies ha valori cifrati)
+ausiliari = [
+  "Windows/System32/config/SAM",
+  "Windows/System32/config/SYSTEM{,.LOG1,.LOG2}",
+  "Windows/System32/config/SECURITY{,.LOG1,.LOG2}",
 ]
 
 [[parser]]

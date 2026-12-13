@@ -17,6 +17,7 @@ Users/<utente>/AppData/Local/Microsoft/Edge/User Data/<profilo>/
   Local Storage/leveldb/, Session Storage/, IndexedDB/, Sync Data/   LevelDB    -> flusso-browser
   Sessions/{Session_*,Tabs_*}                                        SNSS       -> flusso-browser
 User Data/Local State                                               JSON (in flusso): chiave AES cifrata DPAPI
+                                                                    e chiave app-bound (v20) dei cookie e delle password
 ```
 
 ## sqlite-browser
@@ -25,16 +26,29 @@ Legge i database SQLite dei profili (estratti in `estratti/`; i `-wal` vengono u
 del caso, con avviso). Tipi (prefisso Chrome/Edge): **Web History** (da `History.urls`), **Web Visits**
 (`History.visits`: tipo di transizione, durata, `from_visit` per la catena di reindirizzamenti), **Downloads**
 (`downloads`: URL, percorso, stato, dimensione, ricevuti/attesi, opened), **Keyword Search Terms**
-(`keyword_search_terms`), **Cookies** (`cookies`: host, nome, scadenza, flag secure/httponly, `Value` solo se in
-chiaro), **Autofill** e **Autofill Profiles** (`Web Data`), **FavIcons** (`Favicons`), **Top Sites**, **Shortcuts**,
+(`keyword_search_terms`), **Cookies** (`cookies`: host, nome, scadenza, flag secure/httponly; `Value` se in chiaro o
+decifrato), **Autofill** e **Autofill Profiles** (`Web Data`), **FavIcons** (`Favicons`), **Top Sites**, **Shortcuts**,
 **Network Action Predictor** (tipo `Nostri`).
+
+**Decifratura dei cookie** (parser 2.0). I valori cifrati (colonna `encrypted_value`) si decifrano con la catena
+DPAPI di `lib/dpapi.py`, la stessa di `credenziali-browser`: **v10/v11** con la chiave AES dell'utente (Local State +
+master key DPAPI, sbloccata con la password di logon o l'hash NT), **v20/App-Bound** con la chiave del browser
+(SYSTEM+SECURITY ausiliari -> bootkey/chiave LSA/DPAPI_SYSTEM -> master key di sistema S-1-5-18 -> APPB di Local
+State -> chiavi KSP dai SystemKeys per i livelli 3/4), **blob DPAPI** (prefisso `DPAPI` o blob grezzo) con le master
+key dell'utente. Il chiaro delle v20 porta 32 byte di hash del dominio davanti al valore: tolti dal parser. Il
+valore decifrato è SENSIBILE: campo `Value` con etichetta `sensibile`; se non si decifra, `Value` resta vuoto e il
+campo `Stato decifratura` dichiara il motivo (non è un errore). La preparazione parte solo se un file `Cookies` ha
+valori cifrati, una volta per profilo (cartella User Data) e una volta sola per il materiale di sistema. Opzioni
+`--password`/`--hash-nt`/`--sid`/`--rid` come `credenziali-browser`; la password può stare nel caso (chiave
+`password_utente`). La nota dell'esecuzione riassume: `cookie cifrati: N; decifrati: M; non decifrati: R (motivo)`.
 
 Trappole e differenze dallo strumento di riferimento:
 - **Web Visits +1/+2.** Riportiamo ogni riga di `visits`. Lo strumento di riferimento collassa i reindirizzamenti che atterrano sullo
   stesso URL e istante del genitore (self-redirect): su questo caso Chrome +1 (visita 147, SERVER_REDIRECT da 146
   con lo stesso `visit_time`), Edge +2. Differenza voluta: la riga grezza è forense, non la correggiamo.
-- **Cookie cifrati.** Il valore moderno è cifrato (prefisso v10/v20): `Value` vuoto, `Cifratura` dà il prefisso.
-  Per questo nello strumento di riferimento alcuni cookie hanno `Value` e noi no (non decifriamo in fase di metadati). Conteggio uguale.
+- **Cookie cifrati.** I cookie v10/v11 e v20 di Chrome si decifrano (vedi sopra); il formato app-bound di Edge è
+  diverso da quello di Chrome e non è gestito: i cookie v20 di Edge restano dichiarati non decifrabili, con il
+  motivo in `Stato decifratura`. Il conteggio dei cookie non cambia per la decifratura.
 - **State/Opened dei download** mappati ai testi dello strumento di riferimento ("Download Complete", "Yes"/"No", ...).
 - Tipo di transizione mappato con i nomi Chromium (LINK, TYPED, RELOAD, ...) in `transizione_testo`.
 
