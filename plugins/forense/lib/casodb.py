@@ -566,6 +566,24 @@ class Caso:
         self.db.execute("INSERT INTO sorgente_attributo(sorgente_id, nome, valore) VALUES (?,?,?)",
                         (sorgente_id, nome, None if valore is None else str(valore)))
 
+    def imposta_attributo(self, sorgente_id: int, nome: str, valore: Any) -> None:
+        """Come `attributo_sorgente`, ma SOSTITUISCE il valore: un solo valore per nome (None lo toglie).
+        Serve agli attributi che un rilancio deve riscrivere senza accumulare righe (es. la mappa dei blocchi ext)."""
+        self.db.execute("DELETE FROM sorgente_attributo WHERE sorgente_id = ? AND nome = ?", (sorgente_id, nome))
+        if valore is not None:
+            self.attributo_sorgente(sorgente_id, nome, valore)
+
+    def aggiorna_sorgente(self, sorgente_id: int, **colonne) -> None:
+        """Aggiorna colonne di una sorgente già registrata (solo quelle di `_COLONNE_SORGENTE`, tranne padre e tipo)."""
+        ammesse = [c for c in self._COLONNE_SORGENTE if c not in ("padre_id", "tipo")]
+        sconosciute = [c for c in colonne if c not in ammesse]
+        if sconosciute:
+            raise ErroreCaso(f"aggiorna_sorgente: colonne non modificabili {sconosciute}")
+        if not colonne:
+            return
+        self.db.execute(f"UPDATE sorgente SET {', '.join(c + ' = ?' for c in colonne)} WHERE sorgente_id = ?",
+                        (*colonne.values(), sorgente_id))
+
     def attributo(self, sorgente_id: int, nome: str) -> str | None:
         """Il valore (ultimo scritto) di un attributo di una sorgente, o None."""
         r = self.db.execute("SELECT valore FROM sorgente_attributo WHERE sorgente_id = ? AND nome = ? "

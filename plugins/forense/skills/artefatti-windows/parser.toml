@@ -208,7 +208,7 @@ script = "scripts/documenti.py"
 descrizione = "Documenti Word, Excel, PowerPoint (OOXML e 97-2003), PDF, RTF, testo: metadati, hash, avvisi, estratto di testo; in flusso dall'immagine"
 ingresso = []
 flusso = true
-dopo = ["archivi"]     # dopo l'apertura degli archivi: così trova anche i documenti dentro gli archivi (membri registrati in `sorgente`)
+dopo = ["archivi", "file-cancellati-ext"]     # dopo l'apertura degli archivi (trova i documenti dentro gli archivi: membri in `sorgente`) e dopo il recupero dei file ext cancellati (mappa dei blocchi in `sorgente`)
 tipi = ["Microsoft Word Documents", "Microsoft Excel Documents", "Microsoft PowerPoint Documents", "PDF Documents", "RTF Documents", "Text Documents"]
 
 [[parser]]
@@ -217,7 +217,7 @@ script = "scripts/media.py"
 descrizione = "Immagini, video e audio: tipo dalla firma, dimensioni, EXIF, durata, codec, hash; in flusso dall'immagine"
 ingresso = []
 flusso = true
-dopo = ["archivi"]     # dopo l'apertura degli archivi: così trova anche i media dentro gli archivi
+dopo = ["archivi", "file-cancellati-ext"]     # dopo l'apertura degli archivi (media dentro gli archivi) e dopo il recupero dei file ext cancellati
 tipi = ["Pictures", "Videos", "Audio"]
 
 [[parser]]
@@ -226,7 +226,7 @@ script = "scripts/cifrati.py"
 descrizione = "File cifrati riconosciuti dalla struttura (euristica marcata) e strumenti di cifratura/anti-forensics da tabella; in flusso dall'immagine, con prescreening in una passata sul volume (fiwalk + img_cat) quando i candidati sono molti"
 ingresso = []
 flusso = true
-dopo = ["registro-programmi", "prefetch", "archivi"]   # anche dopo archivi: trova gli strumenti/file cifrati dentro gli archivi
+dopo = ["registro-programmi", "prefetch", "archivi", "file-cancellati-ext"]   # anche dopo archivi (strumenti/file cifrati dentro gli archivi) e dopo il recupero dei file ext cancellati
 tipi = ["Encrypted Files", "Encryption / Anti-forensics Tools"]
 
 # --- famiglia "registro di sistema" (hive SYSTEM, SOFTWARE, SAM, NTUSER.DAT, UsrClass.dat) ---

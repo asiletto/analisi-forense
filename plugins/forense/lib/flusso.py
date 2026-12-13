@@ -73,14 +73,26 @@ class Lettore:
     """
 
     def __init__(self, percorso_immagine: str, settore: int, voce_mft: str | int):
-        import hashlib
         self._voce = voce_mft
         self._p = subprocess.Popen(["icat", "-o", str(settore), str(percorso_immagine), str(voce_mft)],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_AMBIENTE)
+        self._stato()
+
+    def _stato(self) -> None:
+        import hashlib
         self._h = (hashlib.md5(), hashlib.sha1(), hashlib.sha256())
         self.pos = 0
         self._testa = bytearray()
         self._fine = False
+
+    def _grezzo(self, n: int) -> bytes:
+        """Al più `n` byte dalla sorgente (vuoto a fine file). Le sottoclassi cambiano la sorgente, non la logica."""
+        return self._p.stdout.read(n)
+
+    def _esito(self) -> tuple[int, bytes]:
+        """(codice di uscita, messaggio d'errore) della sorgente, a lettura finita."""
+        errore = self._p.stderr.read()
+        return self._p.wait(), errore
 
     def __enter__(self) -> "Lettore":
         return self
@@ -99,7 +111,7 @@ class Lettore:
         """Al più `n` byte dalla posizione corrente; meno solo se il file finisce."""
         buf = bytearray()
         while len(buf) < n and not self._fine:
-            b = self._p.stdout.read(min(n - len(buf), _BLOCCO))
+            b = self._grezzo(min(n - len(buf), _BLOCCO))
             if not b:
                 self._fine = True
                 break
@@ -111,7 +123,7 @@ class Lettore:
         """Scarta `n` byte (gli hash li vedono comunque). Restituisce quanti ne ha saltati."""
         fatti = 0
         while fatti < n and not self._fine:
-            b = self._p.stdout.read(min(n - fatti, _BLOCCO))
+            b = self._grezzo(min(n - fatti, _BLOCCO))
             if not b:
                 self._fine = True
                 break
@@ -122,13 +134,12 @@ class Lettore:
     def termina(self) -> Impronte:
         """Legge il resto del file (solo per gli hash), attende icat e restituisce le impronte."""
         while not self._fine:
-            b = self._p.stdout.read(_BLOCCO)
+            b = self._grezzo(_BLOCCO)
             if not b:
                 self._fine = True
                 break
             self._vede(b)
-        errore = self._p.stderr.read()
-        codice = self._p.wait()
+        codice, errore = self._esito()
         if codice != 0:
             raise immagine.ErroreImmagine(f"icat {self._voce}: uscita {codice}: {errore.decode('utf-8', 'replace').strip()[:300]}")
         testa = bytes(self._testa)
@@ -151,6 +162,162 @@ class Lettore:
             except OSError:
                 pass
         self._p.wait()
+
+
+# --------------------------------------------------------------------------- file ext cancellati: lettura dalla mappa dei blocchi
+
+ATTRIBUTO_BLOCCHI = "blocchi_ext"       # attributo di `sorgente` scritto da `file-cancellati-ext`
+MAX_TRATTI_MAPPA = 20000                # oltre, la mappa non si registra (l'attributo resterebbe enorme)
+
+
+def serializza_mappa(dimensione_blocco: int, byte_settore: int, dimensione: int, tratti) -> str | None:
+    """La mappa dei blocchi di un file ext recuperato, come testo JSON per l'attributo `blocchi_ext`.
+
+    `tratti` sono oggetti con `logico`, `fisico`, `n`, `init` (blocchi del file system: `ext_cancellati.Tratto`).
+    Solo la geometria del file (estensioni `inizio+lunghezza`, dimensione): mai il contenuto. None se non serve o
+    non è registrabile (nessun tratto, troppi tratti, dimensione nulla).
+    """
+    tratti = list(tratti)
+    if not tratti or not dimensione or dimensione <= 0 or len(tratti) > MAX_TRATTI_MAPPA:
+        return None
+    return json.dumps({"v": 1, "bs": dimensione_blocco, "bsett": byte_settore, "dim": dimensione,
+                       "t": [[t.logico, t.fisico, t.n, 1 if t.init else 0] for t in tratti]}, separators=(",", ":"))
+
+
+def leggi_mappa(testo: str | None) -> dict | None:
+    """Interpreta l'attributo `blocchi_ext`; None se manca o non è coerente (tratti ordinati, senza sovrapposizioni)."""
+    if not testo:
+        return None
+    try:
+        m = json.loads(testo)
+        bs, bsett, dim, tratti = int(m["bs"]), int(m["bsett"]), int(m["dim"]), m["t"]
+        if bs <= 0 or bsett <= 0 or bs % bsett or dim <= 0 or not tratti:
+            return None
+        fine = 0
+        for logico, fisico, n, init in tratti:
+            if logico * bs < fine or fisico < 0 or n <= 0:
+                return None
+            fine = (logico + n) * bs
+        return {"bs": bs, "bsett": bsett, "dim": dim, "t": [tuple(int(x) for x in t) for t in tratti]}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def carica_mappa(caso, sorgente_id: int) -> dict | None:
+    """La mappa dei blocchi registrata per una sorgente (solo thread principale: legge il database)."""
+    return leggi_mappa(caso.attributo(sorgente_id, ATTRIBUTO_BLOCCHI))
+
+
+class _FlussoBlocchi:
+    """I byte di un file ext dalla sua mappa dei blocchi: `img_cat` per ogni tratto, zeri per i buchi.
+
+    Il contenuto passa da un pipe, in memoria. Il file finisce a `dim` byte (l'ultimo blocco si taglia).
+    """
+
+    def __init__(self, percorso_immagine: str, settore: int, mappa: dict):
+        self._img = str(percorso_immagine)
+        self._settore = settore
+        self._spb = mappa["bs"] // mappa["bsett"]
+        self._bsett = mappa["bsett"]
+        self._pezzi = self._segmenti(mappa)
+        self._corrente = None              # ("zeri", rimasti) | ("img", processo, rimasti)
+
+    @staticmethod
+    def _segmenti(mappa: dict):
+        bs, dim = mappa["bs"], mappa["dim"]
+        emesso = coperto = 0
+        for logico, fisico, n, init in mappa["t"]:
+            if emesso >= dim:
+                return
+            salto = logico * bs - coperto
+            if salto > 0:
+                k = min(salto, dim - emesso)
+                yield ("zeri", k)
+                emesso += k
+                if emesso >= dim:
+                    return
+            k = min(n * bs, dim - emesso)
+            yield ("img", fisico, k) if init else ("zeri", k)
+            emesso += k
+            coperto = (logico + n) * bs
+        if emesso < dim:
+            yield ("zeri", dim - emesso)
+
+    def _prossimo(self) -> bool:
+        for pezzo in self._pezzi:
+            if pezzo[0] == "zeri":
+                self._corrente = ["zeri", None, pezzo[1]]
+            else:
+                primo = self._settore + pezzo[1] * self._spb
+                ultimo = primo + -(-pezzo[2] // self._bsett) - 1
+                inizio = ["-s", str(primo)] if primo else []          # img_cat rifiuta "-s 0"
+                p = subprocess.Popen(["img_cat", *inizio, "-e", str(ultimo), self._img],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_AMBIENTE)
+                self._corrente = ["img", p, pezzo[2]]
+            return True
+        self._corrente = None
+        return False
+
+    @staticmethod
+    def _chiudi_pezzo(pezzo, completo: bool) -> None:
+        _t, p, _r = pezzo
+        if p is None:
+            return
+        if not completo and p.poll() is None:
+            p.kill()
+        errore = p.stderr.read()
+        p.stdout.close()
+        p.stderr.close()
+        codice = p.wait()
+        if completo and codice != 0:
+            raise immagine.ErroreImmagine(f"img_cat: uscita {codice}: {errore.decode('utf-8', 'replace').strip()[:300]}")
+
+    def read(self, n: int) -> bytes:
+        if n <= 0:
+            return b""
+        while True:
+            if self._corrente is None and not self._prossimo():
+                return b""
+            tipo, p, rimasti = self._corrente
+            k = min(n, rimasti)
+            b = bytes(k) if tipo == "zeri" else p.stdout.read(k)
+            if tipo == "img" and not b:
+                pezzo, self._corrente = self._corrente, None
+                self._chiudi_pezzo(pezzo, completo=False)
+                raise immagine.ErroreImmagine("img_cat: lettura interrotta prima della fine del tratto")
+            self._corrente[2] -= len(b)
+            if self._corrente[2] <= 0:
+                pezzo, self._corrente = self._corrente, None      # prima di chiudere: se la chiusura fallisce, non si richiude
+                self._chiudi_pezzo(pezzo, completo=True)
+            return b
+
+    def chiudi(self) -> None:
+        pezzo, self._corrente = self._corrente, None
+        if pezzo is not None:
+            self._chiudi_pezzo(pezzo, completo=False)
+        self._pezzi = iter(())
+
+
+class LettoreBlocchi(Lettore):
+    """Come `Lettore`, ma per un file ext cancellato: legge dalla MAPPA DEI BLOCCHI (`img_cat` per ogni tratto,
+    zeri per i buchi) invece che con `icat` per inode, che su un inode ext cancellato dà zero byte. Stessa
+    interfaccia e stessi hash; in memoria, nulla su disco. `settore` è l'inizio della partizione.
+    """
+
+    def __init__(self, percorso_immagine: str, settore: int, mappa: dict, voce: str | int = "?"):
+        self._voce = voce
+        self._p = None
+        self._src = _FlussoBlocchi(percorso_immagine, settore, mappa)
+        self._stato()
+
+    def _grezzo(self, n: int) -> bytes:
+        return self._src.read(n)
+
+    def _esito(self) -> tuple[int, bytes]:
+        return 0, b""                   # gli errori di img_cat sono eccezioni sollevate in lettura
+
+    def chiudi(self) -> None:
+        self._src.chiudi()
 
 
 # --------------------------------------------------------------------------- lettura di un membro di archivio (in memoria)
@@ -263,12 +430,14 @@ _CACHE_LOCK = _threading.Lock()
 _CACHE_MAX = 2
 
 
-def _radice_in_cache(percorso_immagine: str, settore: int, voce_mft, cap: int) -> bytes:
-    chiave = (percorso_immagine, settore, str(voce_mft))
+def _radice_in_cache(percorso_immagine: str, settore: int, voce_mft, cap: int, mappa: dict | None = None) -> bytes:
+    # la mappa fa parte della chiave: l'inode N di un file ext cancellato e l'inode N oggi in uso sono contenuti diversi
+    chiave = (percorso_immagine, settore, str(voce_mft), None if mappa is None else (mappa["dim"], tuple(mappa["t"][:8])))
     with _CACHE_LOCK:
         if chiave in _CACHE_RADICE:
             return _CACHE_RADICE[chiave]
-        with Lettore(percorso_immagine, settore, voce_mft) as f:
+        with (Lettore(percorso_immagine, settore, voce_mft) if mappa is None
+              else LettoreBlocchi(percorso_immagine, settore, mappa, voce_mft)) as f:
             dati = f.leggi(cap + 1)
             f.termina()
         _CACHE_RADICE[chiave] = dati
@@ -286,8 +455,10 @@ def svuota_cache_radici() -> None:
 
 
 def apri_lettore(caso, percorso_immagine: str, settore: int, riga: dict, limiti: "archivio.Limiti | None" = None):
-    """Restituisce il lettore giusto per una riga candidata: `Lettore` (icat) per un file, `LettoreMemoria`
-    per un membro di archivio (estratto in memoria attraversando i contenitori). Interfaccia identica.
+    """Restituisce il lettore giusto per una riga candidata: `Lettore` (icat) per un file, `LettoreBlocchi`
+    (mappa dei blocchi, `img_cat`) per un file ext cancellato recuperato (`riga["_blocchi"]`, caricata da
+    `righe_candidate`), `LettoreMemoria` per un membro di archivio (estratto in memoria attraversando i contenitori).
+    Interfaccia identica.
 
     Per i membri la catena dei contenitori va già risolta nella riga (`_catena`, `_radice_voce_mft`), come fa
     `righe_membri`: così questa funzione NON tocca il database e può girare in un thread di lavoro. In mancanza
@@ -296,13 +467,16 @@ def apri_lettore(caso, percorso_immagine: str, settore: int, riga: dict, limiti:
     limiti = limiti or archivio.Limiti()
     radice_max = 2 << 30            # i contenitori si leggono per intero: la directory di uno ZIP sta in fondo
     if riga.get("tipo") != "membro_archivio":
+        if riga.get("_blocchi"):
+            return LettoreBlocchi(percorso_immagine, settore, riga["_blocchi"], riga["voce_mft"])
         return Lettore(percorso_immagine, settore, riga["voce_mft"])
 
     if "_catena" in riga:           # catena già risolta nel thread principale (righe_membri): nessun accesso al DB qui
-        dati = _radice_in_cache(percorso_immagine, settore, riga["_radice_voce_mft"], radice_max)
+        dati = _radice_in_cache(percorso_immagine, settore, riga["_radice_voce_mft"], radice_max, riga.get("_radice_blocchi"))
         dati = _applica_catena(dati, riga["_catena"], limiti, radice_max)
     else:                            # uso diretto/prove: risale la catena dal DB (solo thread principale)
-        dati = byte_membro(caso, lambda r: _radice_in_cache(percorso_immagine, settore, r["voce_mft"], radice_max),
+        dati = byte_membro(caso, lambda r: _radice_in_cache(percorso_immagine, settore, r["voce_mft"], radice_max,
+                                                            carica_mappa(caso, r["sorgente_id"])),
                            riga["sorgente_id"], limiti, radice_max)
     completo = not riga.get("troncato") and (riga.get("dimensione") is None or len(dati) >= (riga.get("dimensione") or 0))
     return LettoreMemoria(dati, completo=completo)
@@ -593,14 +767,24 @@ def righe_candidate(caso, part, per: Perimetro, accetta: Callable[[dict], bool],
     """I file della partizione che rientrano nell'ambito e che `accetta(riga)` (estensione, ecc.) ritiene candidati."""
     sql = ("SELECT sorgente_id, percorso, nome, estensione, voce_mft, dimensione, cancellato, orfano, "
            "creato_utc, modificato_utc, accesso_utc FROM sorgente WHERE padre_id = ? AND tipo = 'file' "
-           "AND dimensione > 0 AND dimensione <= ? AND copia_shadow IS NULL AND cancellato <= 1")
+           "AND dimensione > 0 AND dimensione <= ? AND copia_shadow IS NULL AND (cancellato <= 1 OR cancellato = 2 "
+           "AND EXISTS (SELECT 1 FROM sorgente_attributo a WHERE a.sorgente_id = sorgente.sorgente_id AND a.nome = ?))")
+    # i file ext cancellati recuperati da `file-cancellati-ext` portano la mappa dei blocchi (attributo `blocchi_ext`):
+    # `icat` per inode darebbe zero byte, `apri_lettore` li legge dai blocchi. Anche gli inode riassegnati (cancellato = 2)
+    # entrano se hanno la mappa: il contenuto è quello della versione dell'inode nel journal, non quello dell'inode di oggi.
+    mappe = {a: leggi_mappa(v) for a, v in caso.db.execute(
+        "SELECT a.sorgente_id, a.valore FROM sorgente_attributo a JOIN sorgente s ON s.sorgente_id = a.sorgente_id "
+        "WHERE a.nome = ? AND s.padre_id = ? ORDER BY a.rowid", (ATTRIBUTO_BLOCCHI, part["sorgente_id"]))}
     scelte = []
-    for r in caso.db.execute(sql, (part["sorgente_id"], dimensione_max)):
+    for r in caso.db.execute(sql, (part["sorgente_id"], dimensione_max, ATTRIBUTO_BLOCCHI)):
         if r["cancellato"] and not per.cancellati:
             continue
         if not nel_perimetro(r["percorso"], r["cancellato"], per):
             continue
         d = dict(r)
+        d["_blocchi"] = mappe.get(r["sorgente_id"])
+        if r["cancellato"] == 2 and not d["_blocchi"]:
+            continue
         if accetta(d):
             scelte.append(d)
     return scelte
@@ -634,6 +818,7 @@ def righe_membri(caso, part, per: Perimetro, accetta: Callable[[dict], bool], di
             continue
         d["_catena"] = catena
         d["_radice_voce_mft"] = radice["voce_mft"]
+        d["_radice_blocchi"] = carica_mappa(caso, radice_id)        # radice = file ext cancellato recuperato (o None)
         scelte.append(d)
     # ordinati per radice e percorso: i membri dello stesso contenitore restano vicini, così la cache delle
     # radici d'archivio (flusso._radice_in_cache) viene riusata invece di rileggere l'archivio per ogni membro

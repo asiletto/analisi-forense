@@ -19,4 +19,5 @@ script = "scripts/archivi.py"
 descrizione = "Apre gli archivi del volume (ZIP, TAR, GZIP; anche annidati) in memoria e registra i membri come sorgenti, con percorso logico, dimensione e hash, perché i parser a valle li analizzino; in flusso, nessun contenuto su disco"
 ingresso = []
 flusso = true
+dopo = ["file-cancellati-ext"]     # dopo il recupero dei file ext cancellati: ne apre anche gli archivi (mappa dei blocchi in `sorgente`)
 tipi = ["Archivi"]

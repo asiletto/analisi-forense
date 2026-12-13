@@ -34,6 +34,8 @@ import casodb               # noqa: E402
 import ext_cancellati as E  # noqa: E402
 import immagine             # noqa: E402
 import file_cancellati_ext as S  # noqa: E402
+import flusso               # noqa: E402
+import tempo                # noqa: E402
 
 BS = 1024
 BASE = 2048                       # settore d'inizio della "partizione" finta
@@ -1006,7 +1008,9 @@ class ProvaParser(unittest.TestCase):
             # il file 12: hit, hash nella sorgente enumerata da fls, nome dal journal
             caso = casodb.apri(td, sola_lettura=True)
             try:
-                sid = caso.db.execute("SELECT sorgente_id FROM sorgente WHERE voce = 12 AND percorso LIKE '$OrphanFiles/Orphan%'").fetchone()[0]
+                # il nome ritrovato nel journal diventa il percorso della riga (quello di fls resta in un attributo)
+                sid = caso.db.execute("SELECT sorgente_id FROM sorgente WHERE voce = 12 AND percorso = 'doc/relazione.pdf'").fetchone()[0]
+                self.assertTrue(caso.attributo(sid, "percorso_orfano").startswith("$OrphanFiles/Orphan"))
                 self.assertEqual(caso.info_sorgente(sid)["sha256"], sha(s.c["pdf"]))
                 rec = caso.db.execute("SELECT recuperato, meccanismo FROM hit h JOIN posizione p ON p.hit_id = h.hit_id WHERE p.sorgente_id = ?", (sid,)).fetchall()
                 self.assertEqual([tuple(r) for r in rec], [(1, "parsing")])
@@ -1043,6 +1047,102 @@ class ProvaParser(unittest.TestCase):
             self.assertEqual((riep["n_hit"], "--conta" in riep["nota"]), (0, True))
             codice, riep, _ = lancia(["--caso", td, "--partizione", "P1", "--ambito", "A4", "--limite-file", "3"], img)
             self.assertEqual(riep["n_hit"], 3)
+
+    def test_mappa_dei_blocchi(self):
+        """La mappa dei blocchi (attributo `blocchi_ext`) per Alta/Media non a zeri; le righe di `sorgente` allineate."""
+        s = Scenario()
+        with tempfile.TemporaryDirectory() as td:
+            crea_caso(td)
+            img = s.immagine(s.giornale())
+            # un attributo vecchio su un inode che oggi non qualifica (blocchi riusati): un rilancio lo toglie
+            caso = casodb.apri(td)
+            vecchio = caso.db.execute("SELECT sorgente_id FROM sorgente WHERE voce = 13").fetchone()[0]
+            caso.attributo_sorgente(vecchio, "blocchi_ext", "{vecchio}")
+            # un'altra riga con il percorso che il nome recuperato dell'inode 14 vorrebbe prendere: la riga non si rinomina
+            p1 = caso.db.execute("SELECT sorgente_id FROM sorgente WHERE tipo = 'partizione' AND voce_mft = 'P1'").fetchone()[0]
+            caso.aggiungi_sorgente("file", "albero.dat", padre_id=p1, voce_mft="14")
+            caso.chiudi()
+            codice, riep, _ = lancia(["--caso", td, "--partizione", "P1"], img)
+            self.assertEqual(codice, 0, riep)
+            self.assertEqual(riep["con_mappa_blocchi"], conteggio(td, "SELECT count(*) FROM sorgente_attributo WHERE nome = 'blocchi_ext'")[0][0])
+            caso = casodb.apri(td, sola_lettura=True)
+            try:
+                def riga(voce):
+                    return caso.db.execute("SELECT * FROM sorgente WHERE voce = ? AND percorso <> 'albero.dat' ORDER BY sorgente_id", (voce,)).fetchone()
+
+                def mappa(voce):
+                    return flusso.leggi_mappa(caso.attributo(riga(voce)["sorgente_id"], "blocchi_ext"))
+                # 12: extent 40+2, 1500 byte, blocchi da 1 KiB e settori da 512; nome, estensione, percorso e date dall'inode prima della cancellazione
+                m = mappa(12)
+                self.assertEqual((m["bs"], m["bsett"], m["dim"], m["t"]), (1024, 512, 1500, [(0, 40, 2, 1)]))
+                r = riga(12)
+                self.assertEqual((r["dimensione"], r["nome"], r["estensione"], r["percorso"]), (1500, "relazione.pdf", "pdf", "doc/relazione.pdf"))
+                self.assertEqual(r["modificato_utc"], tempo.epoch_a_iso_secondi(DATA))
+                self.assertEqual((r["accesso_utc"], r["mft_modificato_utc"], r["creato_utc"]),
+                                 (tempo.epoch_a_iso_secondi(DATA + 1), tempo.epoch_a_iso_secondi(DATA + 2), tempo.epoch_a_iso_secondi(DATA - 5)))
+                self.assertTrue(caso.attributo(r["sorgente_id"], "percorso_orfano").startswith("$OrphanFiles/Orphan"))
+                # 15: sparso con extent non inizializzato; 17: ext3 con indiretti; 14: albero a due livelli
+                self.assertEqual(mappa(15)["t"], [(0, 90, 1, 1), (3, 92, 2, 0)])
+                self.assertEqual(sum(t[2] for t in mappa(17)["t"]), 14)
+                self.assertEqual(sum(t[2] for t in mappa(14)["t"]), 4)
+                # 22: riassegnato, ma il journal ha la versione precedente: la riga (cancellato = 2) prende la mappa e il nome
+                r22 = riga(22)
+                self.assertEqual((r22["cancellato"], r22["nome"], r22["estensione"], r22["dimensione"]), (2, "vecchio.bin", "bin", 1500))
+                self.assertTrue(r22["percorso"].startswith("$OrphanFiles/inode-22-g"))      # chiave del rilancio: non cambia
+                self.assertEqual(mappa(22)["t"], [(0, 45, 2, 1)])
+                # 14: il percorso che il nome vorrebbe è già di un'altra riga: nessuna rinomina
+                self.assertTrue(riga(14)["percorso"].startswith("$OrphanFiles/"))
+                self.assertIsNone(caso.attributo(riga(14)["sorgente_id"], "percorso_orfano"))
+                self.assertIsNotNone(mappa(14))
+                # niente mappa per: blocchi riusati (13: e l'attributo vecchio è stato tolto), tutto zeri (26), cifrato (21),
+                # senza versione nel journal (16), cartella (19), collegamento (20), inline (27), albero introvabile (28)
+                for v in (13, 26, 21, 16, 19, 20, 27, 28):
+                    self.assertIsNone(caso.attributo(riga(v)["sorgente_id"], "blocchi_ext"), v)
+                # il contenuto non è nel database: l'attributo è solo geometria
+                for (valore,) in caso.db.execute("SELECT valore FROM sorgente_attributo WHERE nome = 'blocchi_ext'"):
+                    self.assertLess(len(valore), 400)
+            finally:
+                caso.chiudi()
+            # rilancio: un solo attributo per riga (si sostituisce), stesso testo dell'hit per il nome (non è più "da fls")
+            prima = conteggio(td, "SELECT count(*) FROM sorgente_attributo WHERE nome = 'blocchi_ext'")[0][0]
+            fonte = lambda: conteggio(td, "SELECT f.testo FROM frammento f JOIN campo c USING(campo_id) JOIN hit h USING(hit_id) "
+                                          "JOIN posizione p USING(hit_id) JOIN sorgente s USING(sorgente_id) "
+                                          "WHERE c.nome = 'Fonte del recupero' AND s.voce = 12")[0][0]
+            f1 = fonte()
+            lancia(["--caso", td, "--partizione", "P1", "--ambito", "R2"], img)
+            self.assertEqual(conteggio(td, "SELECT count(*) FROM sorgente_attributo WHERE nome = 'blocchi_ext'")[0][0], prima)
+            self.assertEqual(fonte(), f1)
+            self.assertNotIn("elenco del file system", f1)
+            # --senza-contenuto: Alta/Media senza lettura vale lo stesso (nessuno zero accertato)
+            codice, riep, _ = lancia(["--caso", td, "--partizione", "P1", "--ambito", "R3", "--senza-contenuto"], img)
+            self.assertGreater(riep["con_mappa_blocchi"], 0)
+
+    def test_registra_mappa_funzione(self):
+        """`registra_mappa` e `_estensione` su casi limite, con un Recuperato costruito a mano."""
+        self.assertEqual([S._estensione(n) for n in ("a.PDF", "a.tar.gz", "senza", ".nascosto", "a.", None, "")],
+                         ["pdf", "gz", None, None, None, None, None])
+        with tempfile.TemporaryDirectory() as td:
+            caso = casodb.apri(td, crea=True)
+            try:
+                img = caso.aggiungi_sorgente("immagine", "x.raw")
+                p = caso.aggiungi_sorgente("partizione", None, padre_id=img, voce_mft="P1")
+                sid = caso.aggiungi_sorgente("file", "dir/già-nome.bin", padre_id=p, voce=5, voce_mft="5", cancellato=1, dimensione=0)
+                r = E.Recuperato(5, "ils", dimensione=100, nome="altro.txt", affidabilita="Alta", tratti=[E.Tratto(0, 7, 1)])
+                self.assertTrue(S.registra_mappa(caso, sid, r, 1024, 512))
+                riga = caso.info_sorgente(sid)
+                # nome e percorso già noti (non orfano): restano; senza tx_inode le date non si toccano
+                self.assertEqual((riga["dimensione"], riga["nome"], riga["percorso"], riga["modificato_utc"]), (100, "già-nome.bin", "dir/già-nome.bin", None))
+                # non qualifica più (zeri): l'attributo sparisce e la riga non si tocca
+                r.tutto_zero = True
+                self.assertFalse(S.registra_mappa(caso, sid, r, 1024, 512))
+                self.assertIsNone(caso.attributo(sid, "blocchi_ext"))
+                # affidabilità Bassa, nessun tratto, dimensione nulla
+                for r2 in (E.Recuperato(5, "ils", dimensione=100, affidabilita="Bassa", tratti=[E.Tratto(0, 7, 1)]),
+                           E.Recuperato(5, "ils", dimensione=100, affidabilita="Alta"),
+                           E.Recuperato(5, "ils", dimensione=0, affidabilita="Alta", tratti=[E.Tratto(0, 7, 1)])):
+                    self.assertFalse(S.registra_mappa(caso, sid, r2, 1024, 512))
+            finally:
+                caso.chiudi()
 
     def test_ripresa_e_limite_di_tempo(self):
         s = Scenario()

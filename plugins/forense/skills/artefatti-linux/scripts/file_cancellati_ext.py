@@ -28,9 +28,17 @@ appartiene a un altro file (generazione diversa) ma il journal conserva la versi
 
 Sorgenti: ogni inode cancellato ha una riga in `sorgente` (quella di `enumera`, se `fls` ne ha già una; altrimenti
 una nuova `$OrphanFiles/inode-N`, cancellato=1, orfano=1; per i riassegnati `$OrphanFiles/inode-N-gGEN`,
-cancellato=2) e, se il contenuto è stato letto, ne ricevono gli hash. NON è possibile (oggi) far analizzare il
-contenuto recuperato dagli altri parser in flusso (documenti, media, archivi): leggono con `icat` per inode, che su
-un inode cancellato dà zero byte. Restano hash e tipo.
+cancellato=2) e, se il contenuto è stato letto, ne ricevono gli hash.
+
+Passaggio ai parser di formato. Per ogni file con affidabilità Alta o Media e contenuto non a zeri il parser registra
+nel caso la MAPPA DEI BLOCCHI (attributo `blocchi_ext` della sorgente: estensioni `inizio+lunghezza` in blocchi del file
+system, dimensione, dimensione del blocco e del settore; solo la geometria, mai il contenuto) e allinea la riga di
+`sorgente` (dimensione, nome ed estensione recuperati, percorso recuperato per gli inode non allocati; date dell'inode
+prima della cancellazione). `icat` per inode su
+un inode ext cancellato dà zero byte, ma `lib/flusso.py` (`apri_lettore`) riconosce la mappa e legge i blocchi con
+`img_cat`, in memoria: così `archivi`, `documenti`, `media` e `cifrati` analizzano i file recuperati come quelli vivi
+(i loro hit hanno `recuperato` = vero). Per questo `file-cancellati-ext` deve girare PRIMA di quei parser (`dopo` nei
+loro registri). Nessuna migrazione dello schema: gli attributi di `sorgente` sono già una tabella libera.
 
 Tipo prodotto: "File cancellati recuperati (ext)" (gruppo "Nostri": lo strumento di riferimento non ha un tipo
 equivalente nell'elenco `tipi-riferimento.tsv`). Date UTC (il journal e gli inode ext sono in UTC).
@@ -196,6 +204,50 @@ def sorgente_del_candidato(catalogo: Catalogo, caso, c: E.Candidato, r: E.Recupe
                                   **colonne)
 
 
+def _estensione(nome: str | None) -> str | None:
+    if not nome or "." not in nome.strip("."):
+        return None
+    return nome.rsplit(".", 1)[-1].lower() or None
+
+
+def registra_mappa(caso, sid: int, r: E.Recuperato, dimensione_blocco: int, byte_settore: int) -> bool:
+    """Registra nel caso la MAPPA DEI BLOCCHI di un file recuperato, perché i parser di formato in flusso lo leggano.
+
+    Solo per affidabilità Alta/Media e contenuto non a zeri (la mappa è la sola geometria: estensioni `inizio+lunghezza`,
+    dimensione, dimensione del blocco e del settore; il contenuto non si salva). Nell'attributo `blocchi_ext` della
+    sorgente (`lib/flusso.py` lo legge con `LettoreBlocchi`). Se il candidato non ha più i requisiti l'attributo si
+    toglie (rilancio). Allinea la riga di `sorgente` a ciò che si è recuperato, perché i filtri dei parser la vedano
+    come un file normale: dimensione, nome ed estensione (per le righe senza nome, `$OrphanFiles/inode-N`) e, se
+    vengono dalla copia dell'inode nel journal (prima della cancellazione), le date. Restituisce True se la mappa c'è.
+    """
+    mappa = None
+    if r.affidabilita in ("Alta", "Media") and not r.tutto_zero:
+        mappa = fc.serializza_mappa(dimensione_blocco, byte_settore, r.dimensione, r.tratti)
+    caso.imposta_attributo(sid, fc.ATTRIBUTO_BLOCCHI, mappa)
+    if mappa is None:
+        return False
+    colonne: dict = {"dimensione": r.dimensione}
+    riga = caso.info_sorgente(sid)
+    if r.nome and (not riga["nome"] or riga["percorso"].startswith("$OrphanFiles/")):
+        colonne["nome"] = r.nome
+        colonne["estensione"] = _estensione(r.nome)
+        # un inode non allocato (ils) ritrovato per nome: la riga prende il percorso recuperato (i riassegnati no: il loro
+        # percorso `$OrphanFiles/inode-N-gGEN` è la chiave con cui il rilancio li ritrova). Il vecchio percorso resta in un attributo.
+        if (r.origine == "ils" and r.percorso and riga["percorso"].startswith("$OrphanFiles/") and r.percorso != riga["percorso"]
+                and not caso.db.execute("SELECT 1 FROM sorgente WHERE padre_id = ? AND percorso = ? AND voce_mft = ?",
+                                        (riga["padre_id"], r.percorso, riga["voce_mft"])).fetchone()):
+            caso.imposta_attributo(sid, "percorso_orfano", riga["percorso"])
+            colonne["percorso"] = r.percorso
+    if r.tx_inode is not None:                 # date dell'inode PRIMA della cancellazione: quelle che il file aveva da vivo
+        iso = tempo.epoch_a_iso_secondi
+        for colonna, valore in (("modificato_utc", r.mtime), ("accesso_utc", r.atime), ("mft_modificato_utc", r.ctime),
+                                ("creato_utc", r.crtime)):
+            if valore:
+                colonne[colonna] = iso(valore)
+    caso.aggiorna_sorgente(sid, **colonne)
+    return True
+
+
 def _argomenti(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--max-lettura-mib", type=int, default=256,
                     help="dimensione massima (MiB) del contenuto di un file letto per calcolare gli hash (predefinito 256)")
@@ -235,7 +287,7 @@ def main(argv=None) -> int:
     codice = 0
     rimasti = 0
     conteggi = {"inode_non_allocati": 0, "riassegnati": 0, "con_versione_journal": 0, "nomi_recuperati": 0,
-                "contenuti_recuperati": 0, "byte_letti": 0, "affidabilita": {}}
+                "contenuti_recuperati": 0, "con_mappa_blocchi": 0, "byte_letti": 0, "affidabilita": {}}
     extra: dict = {}
     scadenza = time.monotonic() + args.minuti * 60 if args.minuti else None
     try:
@@ -289,6 +341,8 @@ def _elabora(caso, es, part, rec: E.Recupero, tipo, candidati, args, fatti: set[
             r = rec.risolvi(c, catalogo.percorso_cartella, nome_noto=_nome_noto(catalogo, c), leggere_contenuto=not args.senza_contenuto)
             sid = sorgente_del_candidato(catalogo, caso, c, r, _generazione(rec, c, r))
             es.hit(tipo, valori_hit(r), sid, posizione="file", recuperato=True)
+            if registra_mappa(caso, sid, r, rec.geom.dimensione_blocco, part["byte_settore"]):
+                conteggi["con_mappa_blocchi"] += 1
             if r.sha256:
                 try:
                     caso.salva_hash(sid, md5=r.md5, sha1=r.sha1, sha256=r.sha256)
@@ -318,7 +372,8 @@ def _nome_noto(catalogo: Catalogo, c: E.Candidato) -> str | None:
     if c.origine != "ils":
         return None
     riga = catalogo.riga_cancellata(c.numero)
-    if riga and riga["percorso"] and not riga["percorso"].startswith("$OrphanFiles/"):
+    if riga and riga["percorso"] and not riga["percorso"].startswith("$OrphanFiles/") \
+            and catalogo.caso.attributo(riga["sorgente_id"], "percorso_orfano") is None:     # non il nome già recuperato da noi
         return riga["percorso"]
     return None
 

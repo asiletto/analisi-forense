@@ -10,8 +10,10 @@ Archivi e contenitori cifrati costruiti in codice (ZIP ZipCrypto e AES, 7z, RAR 
 cifrati), uno ZIP non cifrato e un file casuale in cartella di cache (che NON devono essere segnalati), un contenitore
 casuale senza firma (euristica, confidenza bassa), e file e cartelle di strumenti di cifratura della tabella.
 """
+import gzip
 import os
 import shutil
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -587,6 +589,103 @@ class ProvaSchermoIntegrazione(unittest.TestCase):
         cifrati.dopo(es, None, None, _args_schermo(senza_strumenti=True), None)
         cifrati._STATO_SCHERMO.clear()
         self.assertTrue(any("discordanti" in m for m in es.avvisi))
+
+
+FILE_GZ = {
+    "Users/mario/Documents/cifrato.zip.gz": gzip.compress(S.zip_cifrato()),
+    "Users/mario/Documents/testo.txt.gz": gzip.compress(b"testo in chiaro, nessuna cifratura. " * 20),
+    "Users/mario/Documents/casuale.bin.gz": gzip.compress(CASUALE),                       # contenitore senza firma dentro un gz
+    "Users/mario/Documents/rotto.gz": gzip.compress(b"x" * 5000)[:-30],                # gz troncato
+    "Users/mario/Documents/grande.txt.gz": gzip.compress(b"niente da vedere\n" * 2000),
+    "Users/mario/Documents/uno.txt": b"un file qualunque di testo " * 4,
+}
+
+
+class ProvaSchermoMembriGz(unittest.TestCase):
+    """I membri di file .gz (registrati da `archivi`): con e senza schermo gli stessi riscontri; nessun icat per i membri scartati."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        (base / "disco.img").write_bytes(S.crea_fat(FILE_GZ))
+        cls.caso = S.crea_caso(base, base / "disco.img")
+        cls.strumenti = bool(shutil.which("fiwalk") and shutil.which("img_cat"))
+        r = subprocess.run(["uv", "run", str(S.PLUGIN / "skills" / "archivi" / "scripts" / "archivi.py"), "--caso", str(cls.caso),
+                            "--partizione", "P1", "--tutto-il-volume"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-500:]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _nomi(self):
+        return sorted((h["File Name"], h["Detected File Type"], h["Cifratura"], h["SHA-256 Hash"]) for h in S.hit(self.caso, E))
+
+    def test_membri_gz_stessi_riscontri(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        c, riep0, _ = S.lancia("cifrati.py", self.caso, "--senza-schermo")
+        self.assertEqual(c, 0)
+        senza = self._nomi()
+        self.assertTrue(any("cifrato.zip" in n[0] and n[1] == "Zip" for n in senza), senza)     # il membro cifrato dentro il gz è trovato
+        c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--verifica-schermo", "100")
+        self.assertEqual(c, 0, err)
+        self.assertEqual(self._nomi(), senza)
+        self.assertRegex(err, r"\d+ membri gz")
+        self.assertIn("0 discordanti", err)
+        self.assertLess(riep["candidati"], riep0["candidati"])                                  # i membri scartati non sono candidati
+        self.assertEqual((riep["n_errori"], riep0["n_errori"]), (0, 0))
+
+    def test_funzioni_in_processo(self):
+        a = _args()
+        self.assertIsNone(cifrati.testa_membro_gz(b"non e' un gz", "txt", 2000, a))              # gz illeggibile: nessuna decisione
+        self.assertEqual(cifrati.testa_membro_gz(gzip.compress(b"abc" * 1000), "txt", 3000, a), b"abc" * 341 + b"a")
+        self.assertIsNone(cifrati.testa_membro_gz(gzip.compress(S.casuale(9000))[:-3000], "txt", 9000, a))   # gz troncato
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        try:
+            part = caso.partizione("P1")
+            args = _args_schermo(self.caso)
+            per = cifrati.fc.perimetro_da_argomenti(args)
+            membri = cifrati.membri_gz(caso, part, per, args)
+            self.assertGreaterEqual(len(membri), 3)
+            vecchio = cifrati.LIMITE_GZ_SCHERMO
+            cifrati.LIMITE_GZ_SCHERMO = 10                                                      # tutti i gz oltre il limite: nessun membro
+            try:
+                self.assertEqual(cifrati.membri_gz(caso, part, per, args), [])
+            finally:
+                cifrati.LIMITE_GZ_SCHERMO = vecchio
+        finally:
+            caso.chiudi()
+        esclusi = cifrati.prepara_schermo(_args_schermo(self.caso))
+        self.assertTrue(esclusi)
+        self._recuperati_fuori_dallo_schermo(esclusi)
+        # un membro il cui gz è fatto di sola area compressa residente/sconosciuta resta da esaminare: senza fiwalk nessuno schermo
+        with _ConStrumenti(""):
+            self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso)), frozenset())
+
+    def _recuperati_fuori_dallo_schermo(self, esclusi):
+        # un file con la mappa dei blocchi di un recupero ext si legge dalla mappa, non dalle porzioni di fiwalk dello stesso inode:
+        # né lui né i membri del suo gz possono essere scartati dallo schermo
+        db = sqlite3.connect(self.caso / "caso.db")
+        try:
+            gz = db.execute("SELECT DISTINCT r.sorgente_id FROM sorgente m JOIN sorgente r ON r.sorgente_id = m.padre_id "
+                            "WHERE m.tipo = 'membro_archivio' AND m.sorgente_id IN (%s)" % ",".join(map(str, esclusi))).fetchall()
+            self.assertTrue(gz)
+            radici = [g for (g,) in gz]
+            membri = {m for (m,) in db.execute("SELECT sorgente_id FROM sorgente WHERE padre_id IN (%s)" % ",".join(map(str, radici)))}
+            for s in radici:
+                db.execute("INSERT INTO sorgente_attributo (sorgente_id, nome, valore) VALUES (?, 'blocchi_ext', '{}')", (s,))
+            db.commit()
+            ora = cifrati.prepara_schermo(_args_schermo(self.caso))
+            self.assertFalse(ora & membri)
+            self.assertFalse(ora & set(radici))
+        finally:
+            db.execute("DELETE FROM sorgente_attributo WHERE nome = 'blocchi_ext'")
+            db.commit()
+            db.close()
 
 
 if __name__ == "__main__":

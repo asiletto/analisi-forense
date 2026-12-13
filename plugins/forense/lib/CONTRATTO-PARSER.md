@@ -30,7 +30,7 @@ plugins/forense/
 │   ├── parser_comune.py          ossatura dei parser: argomenti, registro, ricerca dei file, riepilogo
 │   ├── registro.py               hive del registro in sola lettura + replay dei log di transazione (UNICO), profilo/SID degli hive utente
 │   ├── shellitem.py              decodifica degli elementi shell (Shellbags, LNK, jump list)
-│   ├── flusso.py                 ossatura dei parser "in flusso" (documenti, media, cifrati): Lettore con hash, OLE, ambito, ripresa
+│   ├── flusso.py                 ossatura dei parser "in flusso" (documenti, media, cifrati): Lettore con hash, lettore da mappa dei blocchi (file ext cancellati), OLE, ambito, ripresa
 │   ├── tipi_comuni.py            campi dei tipi scritti da più parser ("Startup Items")
 │   ├── tipi-riferimento.tsv            nomi dei tipi e dei campi dello strumento di riferimento
 │   ├── schema-rev2.sql … 4.sql   aggiunte retrocompatibili dello schema (migrazione automatica)
@@ -222,6 +222,8 @@ if __name__ == "__main__":
 | `caso.aggiungi_sorgente(tipo, percorso, padre_id=None, **colonne) -> int` | Una sorgente nuova: per esempio un membro di archivio (`tipo="membro_archivio"`, `padre_id` = l'archivio). |
 | `caso.registra_membro(padre_id, percorso, nome_membro, formato, **colonne) -> (int, bool)` | Registra (o ritrova) un membro di archivio come sorgente, idempotente per `(padre_id, percorso)`. Salva gli attributi `membro_nome` e `formato` per rileggerlo in flusso (§ 11c). La usa il parser `archivi`. |
 | `caso.attributo(sorgente_id, nome) -> str \| None` | Il valore di un attributo di una sorgente (da `sorgente_attributo`). |
+| `caso.imposta_attributo(sorgente_id, nome, valore)` | Come `attributo_sorgente`, ma sostituisce il valore (un solo valore per nome; `None` lo toglie): per gli attributi che un rilancio riscrive (la mappa dei blocchi ext, § 11d). |
+| `caso.aggiorna_sorgente(sorgente_id, **colonne)` | Aggiorna colonne di una sorgente già registrata (le stesse di `aggiungi_sorgente`, salvo `padre_id` e `tipo`). |
 | `caso.fuso` | Il fuso della macchina esaminata (testo) o `None`. Si passa alle funzioni di `tempo`. |
 | `caso.leggi(chiave)`, `caso.imposta(chiave, valore)` | Coppie chiave/valore del caso. Un parser del registro che scopre il fuso può impostare `fuso_windows`. |
 | `es.conta_ingresso(n=1)` | Conta un file (o record) d'ingresso letto, riuscito o no. |
@@ -434,6 +436,31 @@ su disco (§ 3). Il meccanismo, implementato in `lib/archivio.py`, `lib/casodb.p
 - **Chi scrive questi parser** non deve fare nulla di speciale: basta usare `flusso.principale`/`flusso.Finestra`
   come sempre. Un `.png` in un `.zip` diventa un hit "Pictures" la cui sorgente ha il percorso dell'archivio.
 - **Limiti** (formati espansi, protezioni anti zip-bomb, date dei membri): vedi `skills/archivi/references/archivi.md`.
+
+### 11d. File ext cancellati e recuperati: la mappa dei blocchi
+
+Su un inode ext cancellato `icat` dà zero byte, ma `file-cancellati-ext` (skill `artefatti-linux`) ritrova dal journal
+l'elenco dei blocchi. Perché i parser di formato in flusso (archivi, documenti, media, cifrati) analizzino quei file
+come i vivi, senza scrivere nulla su disco:
+
+- **Registrazione (schema).** Per ogni file con affidabilità *Alta* o *Media* e contenuto non a zeri, `file-cancellati-ext`
+  scrive nell'attributo `blocchi_ext` della sua sorgente (`sorgente_attributo`, nessuna colonna o migrazione nuova: la
+  tabella è libera e c'è in ogni caso) un testo JSON `{"v":1,"bs":<byte del blocco>,"bsett":<byte del settore>,"dim":<byte
+  del file>,"t":[[logico,fisico,n,init],…]}`: estensioni `inizio+lunghezza` in blocchi del file system (`init` 0 =
+  extent non inizializzato, zeri). Solo geometria, mai il contenuto. Se un rilancio non qualifica più il file,
+  l'attributo si toglie. Allinea anche la riga di `sorgente` perché i filtri la vedano come un file normale:
+  `dimensione`, `nome`, `estensione` (se la riga è orfana), `percorso` (solo per gli inode non allocati; il vecchio
+  resta nell'attributo `percorso_orfano`) e le date dell'inode prima della cancellazione. Un inode riassegnato
+  (`cancellato = 2`) con la mappa è un candidato come gli altri.
+- **Lettura.** `flusso.righe_candidate` carica la mappa nel thread principale (`riga["_blocchi"]`, `None` per i file
+  normali) e `flusso.apri_lettore` restituisce un `LettoreBlocchi` (stessa interfaccia di `Lettore`: `leggi`, `salta`,
+  `testa`, `termina → Impronte`): `img_cat` per ogni tratto, zeri per buchi e extent non inizializzati, taglio alla
+  dimensione; l'offset della partizione è il `settore` già passato a `apri_lettore`. Un archivio recuperato si
+  apre allo stesso modo e i suoi membri (`righe_membri`, `_radice_blocchi`) sono registrati come cancellati, con hit
+  `recuperato = 1`. Funzioni: `serializza_mappa`, `leggi_mappa`, `carica_mappa`. Gli stessi limiti di dimensione dei file normali.
+- **Ordine.** I parser a valle dichiarano `dopo = ["file-cancellati-ext"]` (oltre a `archivi`): l'orchestratore lo esegue prima.
+- **Chi scrive questi parser** non deve fare nulla di speciale; solo, se non usa `flusso.principale` e legge da sé le
+  righe di `sorgente`, deve chiamare `flusso.carica_mappa` e `apri_lettore` con `_blocchi` per ottenere gli stessi file.
 
 ## 12. Errori e avvisi
 

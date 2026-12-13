@@ -237,6 +237,32 @@ def prova_scrivi_rami():
         print("  scrivi: troppo grande, pacchetto OOXML, avvisi dall'esplorazione ok")
 
 
+def prova_archivio_recuperato():
+    """Un archivio cancellato e recuperato: hit `recuperato` in ogni ramo di scrivi, membri registrati come cancellati."""
+    with tempfile.TemporaryDirectory() as tmp:
+        caso, p = _caso(tmp)
+        args = _args()
+        tipi = A.definisci(caso, args)
+        root = _zip({"posta.zip": _zip({"lettera.txt": b"ciao"}), "a.txt": b"x"})
+        docx = _zip({"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w:document/>"})
+        casi = [("TEMP/rec.zip", root, None), ("TEMP/enorme.zip", root, {"_troppo_grande": True, "formato": "zip"}),
+                ("TEMP/rec.docx", docx, None), ("TEMP/rec.7z", b"7z\xbc\xaf\x27\x1c" + bytes(40), {"_non_espanso": "7z"})]
+        for perc, dati, v in casi:
+            arch = caso.aggiungi_sorgente("file", perc, padre_id=p, voce_mft=f"{len(perc)}-1-1", dimensione=len(dati), cancellato=1)
+            riga = {"percorso": perc, "nome": perc.rsplit("/", 1)[-1], "dimensione": len(dati), "sorgente_id": arch,
+                    "creato_utc": None, "modificato_utc": None, "accesso_utc": None, "cancellato": 1}
+            ris = v if v is not None else A.lavora(riga, LettoreFinto(dati), args)
+            with caso.inizia_esecuzione(fase="parser", parser="archivi", versione="t", ambito=perc) as es:
+                A.scrivi(es, caso, tipi, riga, arch, ris, LettoreFinto(dati).termina())
+        rec = [r[0] for r in caso.db.execute("SELECT recuperato FROM hit JOIN tipo_artefatto t USING(tipo_id) WHERE t.nome = 'Archivi'")]
+        assert rec == [1, 1, 1, 1], rec
+        canc = {r[0] for r in caso.db.execute("SELECT cancellato FROM sorgente WHERE tipo = 'membro_archivio'")}
+        assert canc == {1}, canc                                    # anche il membro annidato (posta.zip/lettera.txt)
+        assert caso.db.execute("SELECT count(*) FROM sorgente WHERE tipo = 'membro_archivio'").fetchone()[0] == 3
+        caso.chiudi()
+    print("  archivio recuperato: hit recuperato in tutti i rami, membri cancellati ok")
+
+
 def prova_riga_di_comando_help():
     """Lo script parte come programma (ramo __main__ + fc.principale): --help esce con codice 0."""
     script = QUI.parents[1] / "scripts" / "archivi.py"
@@ -254,6 +280,7 @@ def main():
     prova_non_espansi()
     prova_lavora_limiti()
     prova_scrivi_rami()
+    prova_archivio_recuperato()
     prova_riga_di_comando_help()
     print("Tutte le prove del parser archivi sono passate.")
 

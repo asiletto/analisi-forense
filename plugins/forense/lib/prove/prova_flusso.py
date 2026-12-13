@@ -16,7 +16,9 @@ Si provano, con dati sintetici e senza alcuna evidenza reale:
     limite di tempo, scrittura a blocchi e codici di uscita.
 Nulla viene scritto fuori dalle cartelle temporanee.
 """
+import hashlib
 import io
+import json
 import struct
 import subprocess
 import sys
@@ -498,6 +500,248 @@ class ProvaLettoreReale(unittest.TestCase):
         grezza = {"tipo": "membro_archivio", "sorgente_id": lett["sorgente_id"], "dimensione": 10}
         with flusso.apri_lettore(self.caso, self.imgpath, self.settore, grezza) as f:
             self.assertEqual(f.termina().dimensione, 10)
+
+
+# --------------------------------------------------------------------------- file ext cancellati: mappa dei blocchi e LettoreBlocchi
+
+class _T:
+    """Un tratto come quelli di `ext_cancellati.Tratto` (serve solo la forma)."""
+    def __init__(self, logico, fisico, n, init=True):
+        self.logico, self.fisico, self.n, self.init = logico, fisico, n, init
+
+
+class ProvaMappaBlocchi(unittest.TestCase):
+    def test_serializza_e_leggi(self):
+        testo = flusso.serializza_mappa(1024, 512, 5000, [_T(0, 7, 2), _T(4, 20, 1, False)])
+        m = flusso.leggi_mappa(testo)
+        self.assertEqual(m, {"bs": 1024, "bsett": 512, "dim": 5000, "t": [(0, 7, 2, 1), (4, 20, 1, 0)]})
+        for troppo in ([], None):
+            self.assertIsNone(flusso.serializza_mappa(1024, 512, 5000, troppo or []))
+        self.assertIsNone(flusso.serializza_mappa(1024, 512, 0, [_T(0, 7, 2)]))
+        self.assertIsNone(flusso.serializza_mappa(1024, 512, None, [_T(0, 7, 2)]))
+        self.assertIsNone(flusso.serializza_mappa(1024, 512, 100, [_T(k, k, 1) for k in range(flusso.MAX_TRATTI_MAPPA + 1)]))
+
+    def test_mappe_non_valide(self):
+        def mappa(**kw):
+            m = {"v": 1, "bs": 1024, "bsett": 512, "dim": 100, "t": [[0, 1, 1, 1]]}
+            m.update(kw)
+            return json.dumps(m)
+        for cattiva in (None, "", "non json", "{}", mappa(bs=1000), mappa(bs=0), mappa(dim=0), mappa(t=[]),
+                        mappa(t=[[2, 1, 1, 1], [1, 5, 1, 1]]),          # tratti non ordinati: sovrapposti
+                        mappa(t=[[0, -1, 1, 1]]), mappa(t=[[0, 1, 0, 1]]), mappa(t=[[0, 1, 1]]), mappa(t=[5]),
+                        mappa(bs="x")):
+            self.assertIsNone(flusso.leggi_mappa(cattiva), cattiva)
+        self.assertIsNotNone(flusso.leggi_mappa(mappa()))
+
+    def test_carica_mappa(self):
+        with tempfile.TemporaryDirectory() as d:
+            caso = casodb.apri(Path(d) / "c", crea=True)
+            sid = caso.aggiungi_sorgente("file", "a", voce_mft="1")
+            self.assertIsNone(flusso.carica_mappa(caso, sid))
+            caso.imposta_attributo(sid, flusso.ATTRIBUTO_BLOCCHI, flusso.serializza_mappa(1024, 512, 10, [_T(0, 3, 1)]))
+            self.assertEqual(flusso.carica_mappa(caso, sid)["dim"], 10)
+            caso.chiudi()
+
+
+class ProvaCasodbAttributi(unittest.TestCase):
+    def test_imposta_attributo_e_aggiorna_sorgente(self):
+        with tempfile.TemporaryDirectory() as d:
+            caso = casodb.apri(Path(d) / "c", crea=True)
+            sid = caso.aggiungi_sorgente("file", "a/b.txt", voce_mft="1", dimensione=0)
+            caso.imposta_attributo(sid, "k", "uno")
+            caso.imposta_attributo(sid, "k", "due")                     # sostituisce, non accumula
+            self.assertEqual(caso.db.execute("SELECT count(*) FROM sorgente_attributo WHERE nome = 'k'").fetchone()[0], 1)
+            self.assertEqual(caso.attributo(sid, "k"), "due")
+            caso.imposta_attributo(sid, "k", None)                      # None toglie
+            self.assertIsNone(caso.attributo(sid, "k"))
+            caso.aggiorna_sorgente(sid, dimensione=77, nome="c.txt")
+            caso.aggiorna_sorgente(sid)                                 # nulla da fare
+            riga = caso.info_sorgente(sid)
+            self.assertEqual((riga["dimensione"], riga["nome"], riga["percorso"]), (77, "c.txt", "a/b.txt"))
+            with self.assertRaises(casodb.ErroreCaso):
+                caso.aggiorna_sorgente(sid, tipo="cartella")            # il tipo non si cambia
+            with self.assertRaises(casodb.ErroreCaso):
+                caso.aggiorna_sorgente(sid, inesistente=1)
+            caso.chiudi()
+
+
+def _raw_distinto(n_blocchi=80, bs=1024) -> bytes:
+    """Un'immagine in cui ogni blocco da `bs` ha contenuto proprio (il numero del blocco ripetuto)."""
+    return b"".join((k.to_bytes(4, "little") * (bs // 4)) for k in range(n_blocchi))
+
+
+@unittest.skipUnless(__import__("shutil").which("img_cat"), "img_cat non disponibile")
+class ProvaLettoreBlocchi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.img = str(Path(cls.tmp.name) / "d.raw")
+        cls.settore = 8                                    # la "partizione" parte al settore 8 (byte 4096)
+        cls.raw = bytes(4096) + _raw_distinto(2200)        # 2200 blocchi da 1 KiB dopo l'offset: oltre 2 MiB
+        Path(cls.img).write_bytes(cls.raw)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def blocco(self, k, n=1):
+        return self.raw[4096 + k * 1024:4096 + (k + n) * 1024]
+
+    def mappa(self, dim, tratti, bs=1024, bsett=512):
+        return {"bs": bs, "bsett": bsett, "dim": dim, "t": tratti}
+
+    def leggi_tutto(self, mappa, settore=None, passo=1 << 20):
+        out = b""
+        with flusso.LettoreBlocchi(self.img, self.settore if settore is None else settore, mappa, "x") as f:
+            while True:
+                b = f.leggi(passo)
+                if not b:
+                    break
+                out += b
+            imp = f.termina()
+        self.assertEqual((imp.dimensione, imp.sha256), (len(out), hashlib.sha256(out).hexdigest()))
+        return out
+
+    def test_tratti_buchi_e_non_inizializzati(self):
+        # blocchi logici: 0-1 dati, 2-3 buco, 4-5 non inizializzati, 6-8 dati ma il file finisce a metà del blocco 8
+        m = self.mappa(8 * 1024 + 500, [(0, 3, 2, 1), (4, 10, 2, 0), (6, 20, 3, 1)])
+        atteso = self.blocco(3, 2) + bytes(4096) + self.blocco(20, 3)[:2048 + 500]
+        self.assertEqual(self.leggi_tutto(m), atteso)
+        self.assertEqual(self.leggi_tutto(m, passo=100), atteso)            # letture piccole che attraversano i tratti
+
+    def test_coda_sparsa_e_fine_nel_buco(self):
+        self.assertEqual(self.leggi_tutto(self.mappa(3000, [(0, 3, 1, 1)])), self.blocco(3) + bytes(3000 - 1024))
+        # il file finisce dentro il buco: il secondo tratto non si legge
+        self.assertEqual(self.leggi_tutto(self.mappa(2500, [(0, 3, 1, 1), (5, 10, 1, 1)])), self.blocco(3) + bytes(2500 - 1024))
+        # il file finisce proprio alla fine del primo tratto
+        self.assertEqual(self.leggi_tutto(self.mappa(1024, [(0, 3, 1, 1), (1, 10, 1, 1)])), self.blocco(3))
+        # un file fatto solo di buco
+        self.assertEqual(self.leggi_tutto(self.mappa(5000, [(8, 3, 1, 1)])), bytes(5000))
+
+    def test_settore_zero(self):
+        # `img_cat -s 0` non esiste: con partizione e blocco a zero si omette -s
+        m = self.mappa(2048, [(0, 0, 2, 1)])
+        with flusso.LettoreBlocchi(self.img, 0, m) as f:
+            self.assertEqual(f.leggi(1 << 20), self.raw[:2048])
+
+    def test_interfaccia_lettore(self):
+        m = self.mappa(2 * 1024 * 1024, [(0, 100, 2048, 1)])               # 2 MiB: più del pipe
+        with flusso.LettoreBlocchi(self.img, self.settore, m) as f:
+            self.assertEqual(f.leggi(16), self.blocco(100)[:16])
+            self.assertEqual(f.salta(1000), 1000)
+            self.assertEqual(f.pos, 1016)
+            self.assertEqual(len(f.testa()), 1016)
+            self.assertIsNotNone(f.entropia_testa())
+            imp = f.termina()
+            self.assertEqual(imp.dimensione, 2 * 1024 * 1024)
+            self.assertEqual(imp.sha256, hashlib.sha256(self.blocco(100, 2048)).hexdigest())
+            self.assertEqual(f.leggi(10), b"")                              # a fine file
+            self.assertEqual(f.salta(10), 0)
+        # chiuso mentre img_cat scrive ancora: lo termina senza errori
+        f = flusso.LettoreBlocchi(self.img, self.settore, m)
+        f.leggi(16)
+        f.chiudi()
+        f.chiudi()                                                          # idempotente
+        # richieste vuote
+        with flusso.LettoreBlocchi(self.img, self.settore, m) as f:
+            self.assertEqual(f._src.read(0), b"")
+
+    def test_errore_di_lettura(self):
+        # tratto oltre la fine dell'immagine: img_cat non dà i byte attesi
+        m = self.mappa(1024, [(0, 10_000_000, 1, 1)])
+        with self.assertRaises(immagine.ErroreImmagine):
+            self.leggi_tutto(m)
+
+    def test_uscita_diversa_da_zero(self):
+        class Fantoccio:
+            returncode = 3
+
+            def __init__(self, *a, **k):
+                self.stdout, self.stderr = io.BytesIO(bytes(1024)), io.BytesIO(b"guasto")
+
+            def poll(self):
+                return 3
+
+            def wait(self):
+                return 3
+
+            def kill(self):
+                pass
+        reale = flusso.subprocess.Popen
+        flusso.subprocess.Popen = Fantoccio
+        try:
+            with self.assertRaises(immagine.ErroreImmagine):
+                self.leggi_tutto(self.mappa(1024, [(0, 3, 1, 1)]))
+        finally:
+            flusso.subprocess.Popen = reale
+
+    def test_apri_lettore_con_mappa(self):
+        riga = {"tipo": "file", "voce_mft": "12", "_blocchi": self.mappa(1500, [(0, 3, 2, 1)])}
+        with flusso.apri_lettore(None, self.img, self.settore, riga) as f:
+            self.assertIsInstance(f, flusso.LettoreBlocchi)
+            self.assertEqual(f.leggi(1 << 20), self.blocco(3, 2)[:1500])
+
+    def test_cache_radici_con_mappa(self):
+        flusso.svuota_cache_radici()
+        a = self.mappa(1024, [(0, 3, 1, 1)])
+        b = self.mappa(1024, [(0, 4, 1, 1)])
+        self.assertEqual(flusso._radice_in_cache(self.img, self.settore, "5", 1 << 20, a), self.blocco(3))
+        # stessa voce, altra mappa: un altro contenuto (non la cache della prima)
+        self.assertEqual(flusso._radice_in_cache(self.img, self.settore, "5", 1 << 20, b), self.blocco(4))
+        flusso.svuota_cache_radici()
+
+    def test_righe_e_membri_di_un_archivio_recuperato(self):
+        """Un file ext cancellato e recuperato: righe_candidate lo propone con la mappa; un suo membro si legge in memoria."""
+        zipb = _zip({"dentro/lettera.txt": b"ciao dal file cancellato" * 20})
+        nb = -(-len(zipb) // 1024)
+        raw = bytearray(self.raw)
+        raw[4096 + 30 * 1024:4096 + 30 * 1024 + len(zipb)] = zipb               # lo zip sta ai blocchi 30..
+        img2 = Path(self.tmp.name) / "d2.raw"
+        img2.write_bytes(bytes(raw))
+        mappa = flusso.serializza_mappa(1024, 512, len(zipb), [_T(0, 30, nb)])
+        with tempfile.TemporaryDirectory() as d:
+            caso = casodb.apri(Path(d) / "c", crea=True)
+            img = caso.aggiungi_sorgente("immagine", str(img2))
+            caso.imposta("immagine", str(img2))
+            p = caso.aggiungi_sorgente("partizione", None, padre_id=img, voce_mft="P1")
+            caso.db.execute("INSERT INTO partizione(sorgente_id, sigla, settore_inizio, n_settori, enumerata) VALUES (?, 'P1', ?, 1000, 1)",
+                            (p, self.settore))
+            part = caso.partizione("P1")
+            rec = caso.aggiungi_sorgente("file", "cancellati/pacco.zip", padre_id=p, voce=18, voce_mft="18", dimensione=len(zipb), cancellato=1)
+            caso.imposta_attributo(rec, flusso.ATTRIBUTO_BLOCCHI, mappa)
+            riass = caso.aggiungi_sorgente("file", "$OrphanFiles/inode-9-g1", padre_id=p, voce=9, voce_mft="9", dimensione=50, cancellato=2)
+            caso.imposta_attributo(riass, flusso.ATTRIBUTO_BLOCCHI, flusso.serializza_mappa(1024, 512, 50, [_T(0, 40, 1)]))
+            senza_mappa = caso.aggiungi_sorgente("file", "$OrphanFiles/inode-8-g1", padre_id=p, voce=8, voce_mft="8", dimensione=50, cancellato=2)
+            guasta = caso.aggiungi_sorgente("file", "$OrphanFiles/inode-7-g1", padre_id=p, voce=7, voce_mft="7", dimensione=50, cancellato=2)
+            caso.imposta_attributo(guasta, flusso.ATTRIBUTO_BLOCCHI, "non json")
+            vivo = caso.aggiungi_sorgente("file", "vivo.txt", padre_id=p, voce=20, voce_mft="20-128-1", dimensione=10)
+            per = flusso.Perimetro(tutto_il_volume=True)
+            righe = {r["sorgente_id"]: r for r in flusso.righe_candidate(caso, part, per, lambda r: True, 1 << 30)}
+            self.assertIn("_blocchi", righe[vivo])
+            self.assertIsNone(righe[vivo]["_blocchi"])                           # file normale: icat
+            self.assertEqual(righe[rec]["_blocchi"]["dim"], len(zipb))
+            self.assertIn(riass, righe)                                          # cancellato = 2 ma con la mappa: entra
+            self.assertNotIn(senza_mappa, righe)                                 # cancellato = 2 senza mappa: no (come prima)
+            self.assertNotIn(guasta, righe)                                      # mappa illeggibile: no
+            senza_canc = flusso.righe_candidate(caso, part, flusso.Perimetro(cancellati=False), lambda r: True, 1 << 30)
+            self.assertNotIn(rec, {r["sorgente_id"] for r in senza_canc})
+            # il contenuto della riga si legge dai blocchi
+            with flusso.apri_lettore(caso, str(img2), self.settore, righe[rec]) as f:
+                self.assertEqual(f.leggi(1 << 20), zipb)
+            # il membro dello zip recuperato: registrato come farebbe `archivi`, poi letto in memoria dalla radice a blocchi
+            caso.registra_membro(rec, "cancellati/pacco.zip/dentro/lettera.txt", "dentro/lettera.txt", "zip", dimensione=480, cancellato=1)
+            membri = flusso.righe_membri(caso, part, per, lambda r: True, 1 << 30)
+            self.assertEqual(len(membri), 1)
+            self.assertEqual(membri[0]["_radice_blocchi"]["dim"], len(zipb))
+            with flusso.apri_lettore(caso, str(img2), self.settore, membri[0]) as f:
+                self.assertEqual(f.leggi(1 << 20), b"ciao dal file cancellato" * 20)
+            # catena non risolta (uso diretto): la mappa della radice si carica dal database
+            flusso.svuota_cache_radici()
+            grezza = {"tipo": "membro_archivio", "sorgente_id": membri[0]["sorgente_id"], "dimensione": 480}
+            with flusso.apri_lettore(caso, str(img2), self.settore, grezza) as f:
+                self.assertEqual(f.termina().dimensione, 480)
+            flusso.svuota_cache_radici()
+            caso.chiudi()
 
 
 class ProvaRigheCandidate(unittest.TestCase):

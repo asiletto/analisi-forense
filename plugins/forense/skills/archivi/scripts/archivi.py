@@ -124,7 +124,8 @@ def lavora(riga: dict, f: "fc.Lettore", args) -> dict | None:
     return {"risultato": ris}
 
 
-def _registra(caso, padre_id: int, base_percorso: str, formato_contenitore: str, membri: list) -> tuple[int, int, int]:
+def _registra(caso, padre_id: int, base_percorso: str, formato_contenitore: str, membri: list,
+              cancellato: int = 0) -> tuple[int, int, int]:
     """Registra ricorsivamente i membri in `sorgente`. Restituisce (n_membri, n_archivi, profondità_massima)."""
     n = archivi = 0
     prof = 1
@@ -133,14 +134,14 @@ def _registra(caso, padre_id: int, base_percorso: str, formato_contenitore: str,
         sid, _nuovo = caso.registra_membro(
             padre_id, percorso, m.nome_grezzo, formato_contenitore,
             nome=m.nome_file, dimensione=m.dimensione, md5=m.md5, sha1=m.sha1, sha256=m.sha256,
-            tipo_rilevato=m.tipo_rilevato, entropia=m.entropia)
+            tipo_rilevato=m.tipo_rilevato, entropia=m.entropia, cancellato=cancellato)
         if m.compresso:
             caso.attributo_sorgente(sid, "compresso", m.compresso)
         n += 1
         if m.e_archivio and m.figli:
             archivi += 1
             formato_figlio = m.formato_archivio or "zip"
-            sn, sa, sp = _registra(caso, sid, percorso, formato_figlio, m.figli)
+            sn, sa, sp = _registra(caso, sid, percorso, formato_figlio, m.figli, cancellato)
             n += sn
             archivi += sa
             prof = max(prof, 1 + sp)
@@ -162,20 +163,20 @@ def scrivi(es, caso, tipi, riga, sid, v, imp):
         amax = tipi["archivio_max"]
         valori.update({"Formato": v.get("formato"), "Espanso": 0, "Non espanso perché": f"oltre {amax} MiB"})
         es.avviso(f"archivio oltre il limite di {amax} MiB: non aperto", sorgente_id=sid, dove=riga["percorso"])
-        es.hit(tipo, valori, sid, posizione="file")
+        es.hit(tipo, valori, sid, posizione="file", recuperato=True if riga["cancellato"] else None)
         return
     if v.get("_non_espanso"):
         valori.update({"Formato": v["_non_espanso"], "Espanso": 0,
                        "Non espanso perché": "formato non espandibile (nessuna libreria in puro Python)"})
-        es.hit(tipo, valori, sid, posizione="file")
+        es.hit(tipo, valori, sid, posizione="file", recuperato=True if riga["cancellato"] else None)
         return
     ris: archivio.Risultato = v["risultato"]
     if ris.pacchetto:
         valori.update({"Formato": ris.formato, "Espanso": 0,
                        "Non espanso perché": f"documento o pacchetto ({ris.pacchetto}): lasciato ai parser di tipo"})
-        es.hit(tipo, valori, sid, posizione="file")
+        es.hit(tipo, valori, sid, posizione="file", recuperato=True if riga["cancellato"] else None)
         return
-    n, archivi, prof = _registra(caso, sid, riga["percorso"], ris.formato, ris.membri)
+    n, archivi, prof = _registra(caso, sid, riga["percorso"], ris.formato, ris.membri, 1 if riga["cancellato"] else 0)
     for a in ris.avvisi:
         es.avviso(a, sorgente_id=sid, dove=riga["percorso"])
     valori.update({
@@ -183,7 +184,7 @@ def scrivi(es, caso, tipi, riga, sid, v, imp):
         "Profondità massima": prof, "Byte decompressi": ris.byte_decompressi or None,
         "Espanso": 1, "Avvisi": ris.avvisi,
     })
-    es.hit(tipo, valori, sid, posizione="file")
+    es.hit(tipo, valori, sid, posizione="file", recuperato=True if riga["cancellato"] else None)
 
 
 if __name__ == "__main__":
