@@ -377,6 +377,13 @@ class ProvaFunzioniPure(unittest.TestCase):
         self.assertEqual(rs.nome_hive(Path("SYSTEM")), "SYSTEM")
         self.assertEqual(rs.nome_hive(Path("NTUSER.DAT")), "NTUSER")
         self.assertIsNone(rs.nome_hive(Path("qualcosa.txt")))
+        # testo_sz: REG_SZ restituito da regipy come byte grezzi UTF-16LE con coda dopo il NUL
+        # (caso reale di TimeZoneKeyName malformato): recupera la stringa tagliando al primo NUL.
+        grezzo = "Eastern Standard Time".encode("utf-16-le") + b"\x00\x00" + b"ard Time\x00\x00\xad\xb5\x10\xde"
+        self.assertEqual(reg.testo_sz(grezzo), "Eastern Standard Time")
+        self.assertEqual(reg.testo_sz("Europe/Rome"), "Europe/Rome")   # stringa: come testo()
+        self.assertIsNone(reg.testo_sz(b"\x00\x00"))                    # solo terminatore
+        self.assertIsNone(reg.testo_sz(None))
 
     def test_wlan_nodo_mancante(self):
         w = rs.leggi_profilo_wlan(b'<?xml version="1.0"?><WLANProfile><name>X</name></WLANProfile>')

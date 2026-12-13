@@ -252,6 +252,17 @@ def testo(v) -> str | None:
     return s or None
 
 
+def testo_sz(v) -> str | None:
+    """Un REG_SZ come testo, recuperando anche il caso in cui regipy lo restituisce come byte grezzi
+    (UTF-16LE) perche' il valore ha slack o code dopo il terminatore: decodifica e taglia al primo NUL.
+    Per i valori gia' stringa si comporta come testo(). Da usare per i REG_SZ di cui serve il valore
+    anche se malformato (p.es. TimeZoneKeyName, che a volte ha byte di coda dopo la stringa)."""
+    if isinstance(v, (bytes, bytearray)):
+        s = bytes(v).decode("utf-16-le", "ignore").split("\x00", 1)[0].strip()
+        return s or None
+    return testo(v)
+
+
 def basename_win(percorso: str | None) -> str | None:
     if not percorso:
         return None

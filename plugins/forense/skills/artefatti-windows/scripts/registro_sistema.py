@@ -47,7 +47,7 @@ import tempo                  # noqa: E402
 from casodb import Campo      # noqa: E402
 import registro as _registro   # noqa: E402
 import flusso as fc           # noqa: E402
-from registro import Hive, scritto, testo   # noqa: E402
+from registro import Hive, scritto, testo, testo_sz   # noqa: E402
 
 import struct                 # noqa: E402
 
@@ -374,7 +374,7 @@ class Lettore:
         if not tz:
             return
         sel = sy.valori("Select")
-        chiave_fuso = testo(tz.get("TimeZoneKeyName"))
+        chiave_fuso = testo_sz(tz.get("TimeZoneKeyName"))
         info = sw.valori(rf"Microsoft\Windows NT\CurrentVersion\Time Zones\{chiave_fuso}") if (sw is not None and chiave_fuso) else {}
         v = {}
         v["Standard Timezone Name"] = testo(info.get("Std")) or testo(tz.get("StandardName"))
