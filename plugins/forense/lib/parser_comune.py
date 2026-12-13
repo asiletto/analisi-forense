@@ -86,7 +86,8 @@ def voce_dello_script(file_script: str | os.PathLike) -> dict:
     raise KeyError(f"{script.name} non è elencato in {file_toml}")
 
 
-def trova_ingressi(radici: Sequence[str | os.PathLike], modelli: Sequence[str], solo_cartelle: bool = False) -> list[Path]:
+def trova_ingressi(radici: Sequence[str | os.PathLike], modelli: Sequence[str], solo_cartelle: bool = False,
+                   per_nome: bool = True) -> list[Path]:
     """I file d'ingresso di un parser sotto le radici date.
 
     - una radice che è un file viene presa così com'è;
@@ -94,7 +95,9 @@ def trova_ingressi(radici: Sequence[str | os.PathLike], modelli: Sequence[str], 
       modelli (stessa sintassi di parser.toml, maiuscole indifferenti);
     - se nessun file corrisponde, si riprova confrontando solo il nome del file con
       l'ultima parte di ogni modello: così funziona anche una cartella qualunque di file
-      sciolti (per esempio una cartella con dentro solo dei .pf).
+      sciolti (per esempio una cartella con dentro solo dei .pf). Con `per_nome=False` il ripiego non si fa:
+      l'orchestratore lo usa sulle cartelle `estratti/AMBITO`, che rispecchiano il volume, dove confrontare il solo
+      nome darebbe al parser file di un altro sistema (un `History.Log` di Windows ai pacchetti Linux).
 
     Con `solo_cartelle` le radici che sono file si ignorano (serve per i file ausiliari: se l'utente passa un file
     singolo, quello è il file principale, non un ausiliario).
@@ -120,7 +123,7 @@ def trova_ingressi(radici: Sequence[str | os.PathLike], modelli: Sequence[str], 
                 p = Path(cartella) / nome
                 tutti.append((p.relative_to(radice).as_posix(), p))
         scelti = [p for rel, p in tutti if any(r.match(rel) for r in completi)]
-        if not scelti:
+        if not scelti and per_nome:
             scelti = [p for _rel, p in tutti if any(r.match(p.name) for r in solo_nome)]
         trovati.extend(scelti)
     return sorted(set(trovati), key=lambda p: str(p).lower())

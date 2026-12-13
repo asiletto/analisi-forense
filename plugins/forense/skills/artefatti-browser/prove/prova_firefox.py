@@ -367,6 +367,11 @@ class ProvaConversioni(unittest.TestCase):
         self.assertIsNone(firefox.tipo_file(base / "sessionstore-backups" / "altro.txt"))
         self.assertEqual(firefox.browser_del_percorso(Path("/a/Tor Browser/Browser/TorBrowser/Data/Browser/profile.default/p")), "Tor Browser")
         self.assertEqual(firefox.browser_del_percorso(Path("/a/Profiles/x.default/p")), "Firefox")
+        for pacchetto in ("org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix"):
+            self.assertEqual(firefox.browser_del_percorso(Path(f"/data/data/{pacchetto}/files/mozilla/x.default/p")),
+                             "Firefox Android")
+        self.assertEqual(firefox.browser_del_percorso(Path("/home/m/.var/app/org.mozilla.firefox/.mozilla/firefox/x/p")),
+                         "Firefox")
         self.assertEqual(firefox.profilo_del_percorso(base / "sessionstore-backups" / "recovery.jsonlz4"), "profilo")
         self.assertEqual(firefox.profilo_del_percorso(base / "places.sqlite"), "profilo")
 
@@ -519,6 +524,29 @@ class ProvaProfili(unittest.TestCase):
         for c in hit_di(caso, "Firefox Cookies"):
             if c["Name"] == "sess":
                 self.assertEqual(c["Expiration" + UTC], us(20))               # expiry in millisecondi
+
+    def test_firefox_per_android(self):
+        radice = self.base / "data" / "data"
+        a = radice / "org.mozilla.firefox" / "files" / "mozilla" / "ab12cd.default"
+        a.mkdir(parents=True)
+        crea_places_recente(a / "places.sqlite")
+        crea_cookies_recente(a / "cookies.sqlite")
+        crea_form(a / "formhistory.sqlite")
+        f = radice / "org.mozilla.fenix" / "databases"           # Fenix: la cronologia sta in databases/places.sqlite
+        f.mkdir(parents=True)
+        crea_places_recente(f / "places.sqlite")
+        b = radice / "org.mozilla.firefox_beta" / "files"        # ... o in files/places.sqlite
+        b.mkdir(parents=True)
+        crea_places_recente(b / "places.sqlite")
+        caso = nuovo_caso(self.base)
+        riep = lancia(caso, self.base)
+        self.assertEqual((riep["rc"], riep["n_errori"]), (0, 0))
+        storia = hit_di(caso, "Firefox Web History")
+        self.assertEqual(len(storia), 12)
+        self.assertEqual({h["Browser"] for h in storia}, {"Firefox Android"})
+        self.assertEqual({h["Profilo"] for h in storia}, {"ab12cd.default", "databases", "files"})
+        self.assertEqual(len(hit_di(caso, "Firefox Form History")), 1)
+        self.assertEqual({h["Browser"] for h in hit_di(caso, "Firefox Cookies")}, {"Firefox Android"})
 
     def test_schema_vecchio_senza_colonne(self):
         d = profilo_linux(self.base)

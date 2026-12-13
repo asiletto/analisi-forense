@@ -15,11 +15,14 @@ import os
 import shutil
 import sqlite3
 import stat
+import io
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import types
+import zipfile
 import unittest
 from pathlib import Path
 
@@ -632,7 +635,7 @@ class ProvaSchermoMembriGz(unittest.TestCase):
         c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--verifica-schermo", "100")
         self.assertEqual(c, 0, err)
         self.assertEqual(self._nomi(), senza)
-        self.assertRegex(err, r"\d+ membri gz")
+        self.assertRegex(err, r"\d+ membri di archivi")
         self.assertIn("0 discordanti", err)
         self.assertLess(riep["candidati"], riep0["candidati"])                                  # i membri scartati non sono candidati
         self.assertEqual((riep["n_errori"], riep0["n_errori"]), (0, 0))
@@ -649,12 +652,12 @@ class ProvaSchermoMembriGz(unittest.TestCase):
             part = caso.partizione("P1")
             args = _args_schermo(self.caso)
             per = cifrati.fc.perimetro_da_argomenti(args)
-            membri = cifrati.membri_gz(caso, part, per, args)
+            membri = cifrati.membri_archivio(caso, part, per, args)
             self.assertGreaterEqual(len(membri), 3)
             vecchio = cifrati.LIMITE_GZ_SCHERMO
             cifrati.LIMITE_GZ_SCHERMO = 10                                                      # tutti i gz oltre il limite: nessun membro
             try:
-                self.assertEqual(cifrati.membri_gz(caso, part, per, args), [])
+                self.assertEqual(cifrati.membri_archivio(caso, part, per, args), [])
             finally:
                 cifrati.LIMITE_GZ_SCHERMO = vecchio
         finally:
@@ -682,6 +685,170 @@ class ProvaSchermoMembriGz(unittest.TestCase):
             ora = cifrati.prepara_schermo(_args_schermo(self.caso))
             self.assertFalse(ora & membri)
             self.assertFalse(ora & set(radici))
+        finally:
+            db.execute("DELETE FROM sorgente_attributo WHERE nome = 'blocchi_ext'")
+            db.commit()
+            db.close()
+
+
+def _marca_cifrato(dati: bytes, nome: str, aes: bool = False) -> bytes:
+    """Dichiara cifrata una voce di uno ZIP (bit 0 dei flag, e metodo 99 per AES) nell'intestazione locale e in quella centrale."""
+    b, n = bytearray(dati), nome.encode()
+    for firma, o_nome, o_flag in ((b"PK\x03\x04", 30, 6), (b"PK\x01\x02", 46, 8)):
+        i = b.find(firma)
+        while i >= 0:
+            if bytes(b[i + o_nome:i + o_nome + len(n)]) == n and struct.unpack_from("<H", b, i + o_nome - 2 - (2 if firma[2] == 3 else 0) * 0)[0] >= 0:
+                b[i + o_flag] |= 1
+                if aes:
+                    struct.pack_into("<H", b, i + o_flag + 2, 99)
+            i = b.find(firma, i + 4)
+    return bytes(b)
+
+
+def _zip_misto() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("leggimi.txt", b"testo in chiaro, nessuna cifratura. " * 30)
+        z.writestr(zipfile.ZipInfo("dati/casuale.bin"), CASUALE, compress_type=zipfile.ZIP_STORED)
+        z.writestr("annidato/cifrato.zip", S.zip_cifrato())
+        z.writestr("segreto1.txt", b"contenuto che sarebbe cifrato con ZipCrypto " * 5)
+        z.writestr("segreto2.txt", b"contenuto che sarebbe cifrato con AES " * 5)
+        z.writestr(zipfile.ZipInfo("rotto.txt"), b"questo membro avra' il CRC sbagliato " * 5, compress_type=zipfile.ZIP_STORED)
+        z.writestr("grande.txt", b"niente da vedere\n" * 3000)
+        z.writestr("chiave.pem", b"-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + b"QUJD" * 40 + b"\n-----END ENCRYPTED PRIVATE KEY-----\n")
+        z.writestr("cartella/", b"")
+    d = _marca_cifrato(_marca_cifrato(buf.getvalue(), "segreto1.txt"), "segreto2.txt", aes=True)
+    i = d.find(b"questo membro avra'")
+    return d[:i] + b"Q" + d[i + 1:]                                                 # un byte diverso: il CRC non torna
+
+
+def _tar_misto(troncato=False) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for nome, dati in (("leggimi.txt", b"testo in chiaro, nessuna cifratura. " * 30), ("dati/casuale.bin", CASUALE),
+                           ("annidato/cifrato.zip", S.zip_cifrato()), ("grande.txt", b"niente da vedere\n" * 3000),
+                           ("ultimo.bin", S.casuale(512 * 40, seme=3))):
+            ti = tarfile.TarInfo(nome)
+            ti.size = len(dati)
+            t.addfile(ti, io.BytesIO(dati))
+    d = buf.getvalue()
+    return d[:-6000] if troncato else d
+
+
+FILE_ZIP_TAR = {
+    "Users/mario/Documents/misto.zip": _zip_misto(),
+    "Users/mario/Documents/misto.tar": _tar_misto(),
+    "Users/mario/Documents/troncato.tar": _tar_misto(troncato=True),
+    "Users/mario/Documents/uno.txt": b"un file qualunque di testo " * 4,
+}
+
+
+class ProvaSchermoMembriZipTar(unittest.TestCase):
+    """Membri di ZIP e TAR (registrati da `archivi`): con e senza schermo gli stessi riscontri e gli stessi errori; i cifrati restano da esaminare."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        (base / "disco.img").write_bytes(S.crea_fat(FILE_ZIP_TAR))
+        cls.caso = S.crea_caso(base, base / "disco.img")
+        cls.strumenti = bool(shutil.which("fiwalk") and shutil.which("img_cat"))
+        r = subprocess.run(["uv", "run", str(S.PLUGIN / "skills" / "archivi" / "scripts" / "archivi.py"), "--caso", str(cls.caso),
+                            "--partizione", "P1", "--tutto-il-volume"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-500:]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _hit(self):
+        return sorted((h["Percorso"], h["File Name"], h["Detected File Type"], h["Cifratura"], h["Metodo di rilevamento"], h["Confidenza"],
+                       h["File Size (Bytes)"], h["MD5 Hash"], h["SHA1 Hash"], h["SHA-256 Hash"], h["Entropia (bit/byte)"]) for h in S.hit(self.caso, E))
+
+    def test_stessi_riscontri_con_e_senza_schermo(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        c, riep0, _ = S.lancia("cifrati.py", self.caso, "--senza-schermo")
+        self.assertEqual(c, 0)
+        senza = self._hit()
+        percorsi = " ".join(h[0] for h in senza)
+        self.assertIn("misto.zip/annidato/cifrato.zip", percorsi)                 # il ZIP cifrato annidato in uno ZIP
+        self.assertIn("misto.tar/annidato/cifrato.zip", percorsi)                 # e in un TAR
+        self.assertIn("misto.zip/dati/casuale.bin", percorsi)
+        self.assertIn("misto.zip/chiave.pem", percorsi)
+        c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--verifica-schermo", "1000")
+        self.assertEqual(c, 0, err)
+        self.assertEqual(self._hit(), senza)
+        self.assertEqual((riep["n_errori"], riep["n_avvisi"]), (riep0["n_errori"], riep0["n_avvisi"]))
+        self.assertIn("0 discordanti", err)
+        self.assertLess(riep["candidati"], riep0["candidati"])                    # i membri scartati non sono candidati
+
+    def test_funzioni_in_processo(self):
+        a = _args()
+        zip_ = _zip_misto()
+        nomi = ["leggimi.txt", "dati/casuale.bin", "annidato/cifrato.zip", "segreto1.txt", "segreto2.txt", "rotto.txt", "grande.txt",
+                "chiave.pem", "cartella/", "assente.txt"]
+        ms = [{"sorgente_id": i, "membro_nome": n, "estensione": n.rsplit(".", 1)[-1], "dimensione": 100000} for i, n in enumerate(nomi)]
+        es = cifrati.teste_membri_archivio(zip_, "zip", ms, a)
+        self.assertEqual(es[0][:8], b"testo in")
+        self.assertEqual(es[1][:4], CASUALE[:4])
+        self.assertEqual(es[2][:4], b"PK\x03\x04")
+        self.assertIsNone(es[3])                                                    # ZipCrypto: resta da esaminare
+        self.assertIsNone(es[4])                                                    # AES
+        self.assertIsNone(es[5])                                                    # CRC sbagliato: l'errore resta registrato
+        self.assertIsNone(es[8])                                                    # una cartella non è un membro
+        self.assertIsNone(es[9])                                                    # nome assente
+        self.assertEqual(cifrati.teste_membri_archivio(zip_[:-30], "zip", ms, a), {})          # indice illeggibile: nessuna decisione
+        self.assertEqual(cifrati.teste_membri_archivio(b"no", "tar", ms, a), {})
+        tar = _tar_misto()
+        mt = [{"sorgente_id": i, "membro_nome": n, "estensione": n.rsplit(".", 1)[-1], "dimensione": 20480}
+              for i, n in enumerate(["leggimi.txt", "annidato/cifrato.zip", "ultimo.bin", "assente"])]
+        et = cifrati.teste_membri_archivio(tar, "tar", mt, a)
+        self.assertEqual((et[0][:8], et[1][:4], len(et[2]), et[3]), (b"testo in", b"PK\x03\x04", 1024, None))
+        tt = cifrati.teste_membri_archivio(_tar_misto(troncato=True), "tar", mt, a)
+        self.assertEqual(tt, {})                                                    # tar troncato nei dati: non si apre, nessuna decisione
+        # una cartella in un tar: extractfile dà None
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            ti = tarfile.TarInfo("cartella")
+            ti.type = tarfile.DIRTYPE
+            t.addfile(ti)
+        self.assertIsNone(cifrati.teste_membri_archivio(buf.getvalue(), "tar", [{"sorgente_id": 1, "membro_nome": "cartella",
+                                                                                "estensione": None, "dimensione": 100}], a)[1])
+        # un solo gz: stessa interfaccia
+        g = gzip.compress(b"abc" * 1000)
+        self.assertEqual(cifrati.teste_membri_archivio(g, "gzip", [{"sorgente_id": 7, "estensione": "txt", "dimensione": 3000}], a)[7][:3], b"abc")
+
+    def test_selezione_e_schermo(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        try:
+            part = caso.partizione("P1")
+            args = _args_schermo(self.caso)
+            per = cifrati.fc.perimetro_da_argomenti(args)
+            formati = {m["formato"] for m in cifrati.membri_archivio(caso, part, per, args)}
+            self.assertEqual(formati, {"zip", "tar"})
+            vecchio = cifrati.LIMITE_ARCH_SCHERMO
+            cifrati.LIMITE_ARCH_SCHERMO = 10
+            try:
+                self.assertEqual(cifrati.membri_archivio(caso, part, per, args), [])         # archivi oltre il limite: nessuno schermo
+            finally:
+                cifrati.LIMITE_ARCH_SCHERMO = vecchio
+        finally:
+            caso.chiudi()
+        esclusi = cifrati.prepara_schermo(_args_schermo(self.caso))
+        self.assertTrue(esclusi)
+        db = sqlite3.connect(self.caso / "caso.db")
+        try:                                                                              # radici con la mappa dei blocchi ext: fuori dallo schermo
+            radici = [g for (g,) in db.execute("SELECT DISTINCT r.sorgente_id FROM sorgente m JOIN sorgente r ON r.sorgente_id = m.padre_id "
+                                               "WHERE m.tipo = 'membro_archivio' AND m.sorgente_id IN (%s)" % ",".join(map(str, esclusi)))]
+            membri = {m for (m,) in db.execute("SELECT sorgente_id FROM sorgente WHERE padre_id IN (%s)" % ",".join(map(str, radici)))}
+            for s in radici:
+                db.execute("INSERT INTO sorgente_attributo (sorgente_id, nome, valore) VALUES (?, 'blocchi_ext', '{}')", (s,))
+            db.commit()
+            ora = cifrati.prepara_schermo(_args_schermo(self.caso))
+            self.assertFalse(ora & membri)
         finally:
             db.execute("DELETE FROM sorgente_attributo WHERE nome = 'blocchi_ext'")
             db.commit()

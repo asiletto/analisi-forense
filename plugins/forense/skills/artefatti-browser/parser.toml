@@ -29,6 +29,9 @@ ingresso = [
   "**/com.android.chrome/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
   "**/com.chrome.beta/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
   "**/com.microsoft.emmx/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
+  # Samsung Internet (Chromium, profilo app_sbrowser/Default) -> "Samsung Internet ...". Anche la versione beta.
+  "**/com.sec.android.app.sbrowser/app_sbrowser/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
+  "**/com.sec.android.app.sbrowser.beta/app_sbrowser/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
 ]
 tipi = [
   "Chrome Web History", "Chrome Web Visits", "Chrome Downloads", "Chrome Keyword Search Terms",
@@ -37,6 +40,8 @@ tipi = [
   "Edge Web History", "Edge Web Visits", "Edge Downloads", "Edge Keyword Search Terms",
   "Edge Cookies", "Edge Autofill", "Edge Autofill Profiles", "Edge FavIcons", "Edge Top Sites",
   "Edge Shortcuts", "Edge Network Action Predictor",
+  "Samsung Internet Web History", "Samsung Internet Web Visits", "Samsung Internet Downloads", "Samsung Internet Keyword Search Terms", "Samsung Internet Cookies",
+  "Samsung Internet Autofill", "Samsung Internet Autofill Profiles", "Samsung Internet FavIcons", "Samsung Internet Top Sites", "Samsung Internet Shortcuts", "Samsung Internet Network Action Predictor",
 ]
 
 [[parser]]
@@ -110,6 +115,14 @@ ingresso = [
   "root/.mozilla/firefox/*/sessionstore-backups/*.{js,jsonlz4,baklz4,bak}",
   "home/*/snap/firefox/common/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
   "home/*/.var/app/org.mozilla.firefox/.mozilla/firefox/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  # Firefox per Android (partizione /data): profilo in files/mozilla/<profilo>/; nelle versioni Fenix la cronologia
+  # (Application Services) sta anche in databases/places.sqlite o files/places.sqlite. Browser = "Firefox Android".
+  "**/org.mozilla.firefox/files/mozilla/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "**/org.mozilla.firefox/{databases,files}/places.sqlite{,-wal}",
+  "**/org.mozilla.firefox_beta/files/mozilla/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "**/org.mozilla.firefox_beta/{databases,files}/places.sqlite{,-wal}",
+  "**/org.mozilla.fenix/files/mozilla/*/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
+  "**/org.mozilla.fenix/{databases,files}/places.sqlite{,-wal}",
   "**/TorBrowser/Data/Browser/profile.default/{places,cookies,formhistory,favicons}.sqlite{,-wal}",
   "**/TorBrowser/Data/Browser/profile.default/{logins,logins-backup}.json",
   "**/TorBrowser/Data/Browser/profile.default/sessionstore.{js,jsonlz4,baklz4}",

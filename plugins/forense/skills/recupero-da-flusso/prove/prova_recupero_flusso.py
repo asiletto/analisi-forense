@@ -446,9 +446,36 @@ def prova_main_pipeline():
     print("  main() pipeline (conta, normale, rilancio, riprendi, non enumerata, sorgente rotta, limite di tempo) ok")
 
 
+def prova_volume_apfs():
+    """Su un volume APFS (attributo apfs_blocco) spazio libero e slack non si leggono: avviso, nessun errore, pagefile sì."""
+    with tempfile.TemporaryDirectory() as td:
+        _crea_caso(td)
+        caso = casodb.apri(td)
+        try:
+            p1 = caso.db.execute("SELECT sorgente_id FROM partizione WHERE sigla = 'P1'").fetchone()[0]
+            caso.imposta_attributo(p1, "apfs_blocco", 1234)
+            caso.db.commit()
+        finally:
+            caso.chiudi()
+        real_immagine = R.immagine
+        try:
+            R.immagine = types.SimpleNamespace(Immagine=_fabbrica_immagine(_flusso_sintetico_completo(), jpeg(), png()))
+            assert R.main(["--caso", td, "--partizione", "P1"]) == 0
+        finally:
+            R.immagine = real_immagine
+        caso = casodb.apri(td, sola_lettura=True)
+        try:
+            avvisi = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE messaggio LIKE '%APFS%'")]
+        finally:
+            caso.chiudi()
+        assert len(avvisi) == 2, avvisi                                   # non-allocato e slack
+        assert _conta_hit(td) == 1, _conta_hit(td)                        # solo il pagefile (un JPEG)
+    print("  volume APFS: spazio libero e slack saltati con avviso ok")
+
+
 def main():
     for p in (prova_analizza, prova_falsi_positivi, prova_scorri, prova_ripresa,
-              prova_rami_firme, prova_scorri_rami, prova_main_pipeline):
+              prova_rami_firme, prova_scorri_rami, prova_main_pipeline, prova_volume_apfs):
         p()
     print("OK prova_recupero_flusso")
     return 0

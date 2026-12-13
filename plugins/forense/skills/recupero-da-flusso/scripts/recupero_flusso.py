@@ -783,6 +783,11 @@ def main(argv=None) -> int:
                     rimasti += 1
                     continue
                 es.conta_ingresso()
+                if hasattr(settore, "blocco") and s["chiave"] in ("non-allocato", "slack"):   # volume APFS (immagine.SettoreApfs)
+                    # blkls non legge i volumi APFS (pool): lo spazio libero e lo slack non sono accessibili così
+                    es.avviso(f"sorgente {s['chiave']} non disponibile su un volume APFS (blkls non lo supporta)",
+                              sorgente_id=s["sorgente_id"])
+                    continue
                 da = progresso.get(s["chiave"], 0)
                 prog = {"offset": da}
                 interrotta = {"v": False}

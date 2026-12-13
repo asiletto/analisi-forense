@@ -348,7 +348,7 @@ def main() -> int:
                     if numero_copia is None:
                         lancia_flusso(v, ambito, sigla)
                     continue                                     # i parser in flusso non lavorano sulle copie shadow
-                ingressi = parser_comune.trova_ingressi([radice_ambito], v["ingresso"]) if radice_ambito.is_dir() else []
+                ingressi = parser_comune.trova_ingressi([radice_ambito], v["ingresso"], per_nome=False) if radice_ambito.is_dir() else []
                 if not ingressi:
                     if numero_copia is None:
                         nota("parser", nome, "senza ingresso", dettaglio="nessun file corrisponde ai modelli in " + radice_ambito.name)

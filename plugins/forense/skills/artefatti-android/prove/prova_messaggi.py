@@ -6,7 +6,9 @@
 
     uv run plugins/forense/skills/artefatti-android/prove/prova_messaggi.py
 """
+import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sintetici_android as S   # noqa: E402
+import casodb                   # noqa: E402
 
 M = S.carica("messaggi.py")
 UTC = " - UTC (yyyy-mm-dd)"
@@ -31,7 +34,7 @@ class Prova(unittest.TestCase):
                 riep = S.esegui(M, caso, base / "ing")
                 self.assertEqual(riep["codice"], 0)
                 self.assertEqual(riep["n_errori"], 0)
-                self.assertEqual(riep["n_hit"], 4 + 4 + 8)                  # sms + pdu + messaggi di Google Messages
+                self.assertEqual(riep["n_hit"], 4 + 4 + 8 + 1)                  # sms + pdu + messaggi di Google Messages
             msg = S.hit(caso, "Messaggi Android")
             prov = [m for m in msg if m["Origine"].startswith("Provider")]
             bug = [m for m in msg if m["Origine"] == "Google Messages"]
@@ -95,6 +98,138 @@ class Prova(unittest.TestCase):
             riep = S.esegui(M, caso, ing)
             self.assertEqual(riep["n_errori"], 1)
             self.assertEqual(riep["n_hit"], 7)
+
+
+def sha(dati):
+    return hashlib.sha256(dati).hexdigest()
+
+
+class ProvaAllegati(unittest.TestCase):
+    def _prepara(self, base):
+        pkg = base / "ing" / "data" / "data" / "com.android.providers.telephony"
+        S.mmssms_allegati(pkg / "databases" / "mmssms.db")
+        parti = pkg / "app_parts"
+        S.scrivi(parti / "PART_1.jpg", S.JPEG)
+        S.scrivi(parti / "PART_2.3gp", S.JPEG)               # dichiarato video, in realtà JPEG
+        S.scrivi(parti / "PART_4.png", S.PNG)
+        os.symlink(parti / "PART_1.jpg", parti / "PART_5.jpg")
+        (parti / "PART_6.zip").mkdir()
+        S.scrivi(parti / "PART_7.vcf", "BEGIN:VCARD\nFN:Mario\nEND:VCARD\n")
+        S.scrivi(base / "ing" / "data" / "etc" / "passwd", "non deve essere letto")
+        return parti
+
+    def test_allegati_da_cartella(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            caso = S.nuovo_caso(base)
+            parti = self._prepara(base)
+            os.chmod(parti / "PART_7.vcf", 0)
+            try:
+                for _ in range(2):                                          # il rilancio non crea doppioni
+                    riep = S.esegui(M, caso, base / "ing")
+                    self.assertEqual((riep["codice"], riep["n_errori"], riep["n_hit"]), (0, 1, 2 + 10))
+            finally:
+                os.chmod(parti / "PART_7.vcf", 0o644)
+            self.assertIn("allegato non leggibile", " ".join(m for _t, m in S.problemi(caso)))
+            al = S.hit(caso, "Allegati MMS Android")
+            self.assertEqual([a["Messaggio"] for a in al], [1] * 5 + [2] * 4 + [99])
+            foto, clip, sim, zipd, vcf, amr, pdf, gif, vuoto, orfana = al
+            self.assertEqual((foto["Tipo MIME"], foto["Nome file"], foto["Presente nell'acquisizione"]),
+                             ("image/jpeg", "foto.jpg", "sì"))
+            self.assertEqual((foto["Dimensione (byte)"], foto["SHA-256"], foto["MD5"], foto["SHA-1"]),
+                             (len(S.JPEG), sha(S.JPEG), hashlib.md5(S.JPEG).hexdigest(), hashlib.sha1(S.JPEG).hexdigest()))
+            self.assertEqual((foto["Tipo dalla firma"], foto["Coerente con il tipo dichiarato"]), ("image/jpeg", "sì"))
+            self.assertEqual((foto["Direzione"], foto["Indirizzo"], foto["Data/Ora - UTC (yyyy-mm-dd)"],
+                              foto["Conversazione"], foto["Posizione nel messaggio"]),
+                             ("Ricevuto", "+39 000 0000003", "2020-01-02T03:04:05.000000Z", "12", 2))
+            self.assertTrue(foto["Percorso sul dispositivo"].endswith("/app_parts/PART_1.jpg"))
+            self.assertTrue(foto["Fonte del file"].startswith("file letto"))
+            self.assertEqual((clip["Nome file"], clip["Tipo dalla firma"], clip["Coerente con il tipo dichiarato"]),
+                             ("clip.3gp", "image/jpeg", "no"))                 # nome da cl; tipo e firma discordanti
+            self.assertEqual((sim["Nome file"], sim["Presente nell'acquisizione"]), ("f.jpg", "no"))   # collegamento: non seguito
+            self.assertNotIn("SHA-256", sim)
+            self.assertEqual(zipd["Presente nell'acquisizione"], "no")         # una cartella non è un file
+            self.assertEqual((vcf["Presente nell'acquisizione"], vcf["Fonte del file"]), ("sì", "file presente ma non leggibile"))
+            self.assertNotIn("SHA-256", vcf)
+            self.assertEqual((amr["Presente nell'acquisizione"], amr["Direzione"]), ("no", "Inviato"))
+            self.assertEqual(pdf["Presente nell'acquisizione"], "no")          # ../../etc/passwd: solo il nome base, mai fuori
+            self.assertEqual(gif["Presente nell'acquisizione"], "no")
+            self.assertEqual(vuoto["Presente nell'acquisizione"], "no")
+            self.assertEqual((orfana["Nome file"], orfana["Tipo dalla firma"], orfana["Coerente con il tipo dichiarato"],
+                              orfana["SHA-256"]), ("orfana.png", "image/png", "sì", sha(S.PNG)))
+            self.assertNotIn("Direzione", orfana)
+            self.assertNotIn("Data/Ora - UTC (yyyy-mm-dd)", orfana)
+            # il messaggio conserva solo l'elenco dei tipi MIME; mai contenuti degli allegati nel caso
+            msg = S.hit(caso, "Messaggi Android")
+            self.assertEqual(json.loads(msg[0]["Allegati"]), ["image/jpeg", "video/3gpp", "image/jpeg", "application/zip",
+                                                             "text/x-vcard"])
+            tutto = b"".join(p.read_bytes() for p in (base / "caso").rglob("*") if p.is_file())
+            self.assertNotIn(b"CONTENUTO-ALLEGATO", tutto)
+            self.assertNotIn(b"non deve essere letto", tutto)
+
+    def test_allegati_dal_registro_delle_sorgenti(self):
+        """Con un TAR i file di app_parts non si scrivono: dimensione, hash e firma stanno già in `sorgente`."""
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            caso = S.nuovo_caso(base)
+            db = base / "caso" / "estratti" / "A1" / "data" / "data" / "com.android.providers.telephony" / "databases" / "mmssms.db"
+            S.mmssms_allegati(db)
+            c = casodb.apri(caso)
+            try:
+                padre = c.aggiungi_sorgente("archivio", "a.tar")
+                pkg = "data/data/com.android.providers.telephony/"
+                sid_db = c.aggiungi_sorgente("file", pkg + "databases/mmssms.db", padre_id=padre)
+                c.registra_estratto(sid_db, db, "sqlite", db.stat().st_size, "a", "b", "c")   # come fa elabora-android
+                c.aggiungi_sorgente("file", pkg + "app_parts/PART_1.jpg", padre_id=padre, dimensione=len(S.JPEG),
+                                    md5="m1", sha1="s1", sha256="h1", tipo_rilevato="image/jpeg")
+                c.aggiungi_sorgente("file", pkg + "app_parts/PARTX1.jpg", padre_id=padre, sha256="esca")   # `_` non è jolly
+                # stesso pacchetto, altro utente: unico -> trovato
+                c.aggiungi_sorgente("file", "data/user/10/com.android.providers.telephony/app_parts/PART_2.3gp",
+                                    padre_id=padre, dimensione=5, sha256="h2")
+                # altra app con lo stesso nome di file: mai usata
+                c.aggiungi_sorgente("file", "data/data/org.altra.app/app_parts/PART_4.png", padre_id=padre, dimensione=7,
+                                    sha256="estraneo")
+                # due copie in due utenti: ambiguo
+                c.aggiungi_sorgente("file", "data/user/10/com.android.providers.telephony/app_parts/PART_3.amr",
+                                    padre_id=padre, sha256="x1")
+                c.aggiungi_sorgente("file", "data/user/11/com.android.providers.telephony/app_parts/PART_3.amr",
+                                    padre_id=padre, sha256="x2")
+                c.aggiungi_sorgente("file", pkg + "app_parts/PART_7.vcf", padre_id=padre, dimensione=3)   # senza hash
+            finally:
+                c.chiudi()
+            riep = S.esegui(M, caso, db.parent.parent.parent.parent.parent)
+            self.assertEqual((riep["n_errori"], riep["n_hit"]), (0, 2 + 10))
+            al = {a["Nome file"]: a for a in S.hit(caso, "Allegati MMS Android")}
+            foto = al["foto.jpg"]
+            self.assertEqual((foto["Presente nell'acquisizione"], foto["Dimensione (byte)"], foto["SHA-256"],
+                              foto["MD5"], foto["SHA-1"], foto["Tipo dalla firma"]),
+                             ("sì", len(S.JPEG), "h1", "m1", "s1", "image/jpeg"))
+            self.assertTrue(foto["Fonte del file"].startswith("registro"))
+            self.assertEqual((al["clip.3gp"]["SHA-256"], al["clip.3gp"]["Dimensione (byte)"]), ("h2", 5))
+            self.assertNotIn("Tipo dalla firma", al["clip.3gp"])
+            self.assertEqual(al["orfana.png"]["Presente nell'acquisizione"], "no")   # solo in un'altra app: ignorato
+            self.assertEqual(al["voce.amr"]["Presente nell'acquisizione"], "no")   # due copie in due utenti: ambiguo
+            self.assertEqual((al["c.vcf"]["Presente nell'acquisizione"], al["c.vcf"]["Dimensione (byte)"]), ("sì", 3))
+            self.assertNotIn("SHA-256", al["c.vcf"])
+
+    def test_funzioni_di_supporto(self):
+        self.assertEqual(M._nome_base("/data/x/app_parts/PART_1.jpg"), "PART_1.jpg")
+        self.assertEqual(M._nome_base("C:\\x\\PART_2"), "PART_2")
+        for cattivo in (None, 5, "", "/a/", "..", "a/..", "a\x00b"):
+            self.assertIsNone(M._nome_base(cattivo), cattivo)
+
+    def test_mms_senza_colonne_di_allegato(self):
+        """Lo schema minimo di part (solo mid, seq, ct, text) dà un hit con il solo tipo MIME."""
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            caso = S.nuovo_caso(base)
+            S.mmssms(base / "ing" / "data" / "data" / "com.android.providers.telephony" / "databases" / "mmssms.db")
+            S.esegui(M, caso, base / "ing")
+            al = S.hit(caso, "Allegati MMS Android")
+            self.assertEqual(len(al), 1)
+            self.assertEqual((al[0]["Tipo MIME"], al[0]["Presente nell'acquisizione"], al[0]["Messaggio"]),
+                             ("image/jpeg", "no", 1))
+            self.assertNotIn("Nome file", al[0])
 
 
 if __name__ == "__main__":

@@ -666,9 +666,23 @@ def kdf_json(tipo, passphrase, lung, hash_="sha256"):
             hash_secret_raw(passphrase.encode(), sale, 1, 64, 1, lung, t))
 
 
+def testa_luks2(testo, seqid=1, secondaria=False, alg="sha256"):
+    """Una copia dell'intestazione (16 KiB) con checksum valido: primaria (LUKS) o secondaria (SKUL)."""
+    testa = bytearray(4096)
+    testa[0:8] = (b"SKUL" if secondaria else b"LUKS") + b"\xba\xbe\x00\x02"
+    testa[8:16] = struct.pack(">Q", 16384)
+    testa[16:24] = struct.pack(">Q", seqid)
+    testa[72:72 + len(alg)] = alg.encode()
+    testa[256:264] = struct.pack(">Q", 16384 if secondaria else 0)
+    blocco = bytes(testa) + testo + bytes(12288 - len(testo))
+    testa[448:448 + hashlib.new(alg).digest_size] = hashlib.new(alg, blocco).digest()
+    return bytes(testa) + blocco[4096:]
+
+
 def costruisci_luks2(passphrase=PASSWORD, payload=PAYLOAD, *, kdf="pbkdf2", dati="aes-xts-plain64",
                      slot="aes-xts-plain64", sector=512, iv_tweak=0, hash_af="sha256", strisce=8,
-                     id_slot="0", altri_slot=(), dimensione="dynamic", modifica=None, coda=0, json_grezzo=None):
+                     id_slot="0", altri_slot=(), dimensione="dynamic", modifica=None, coda=0, json_grezzo=None,
+                     modifica1=None, seqid1=1, seqid2=1, con_secondaria=True, prio=None):
     """Un volume LUKS2 completo (intestazione da 16 KiB + keyslot + dati). `altri_slot`: [(id, passphrase)] di keyslot
     che condividono lo stesso master key. `modifica(meta)` altera il JSON prima della serializzazione."""
     lung = 32 if dati.startswith("aes-cbc") else 64
@@ -696,14 +710,16 @@ def costruisci_luks2(passphrase=PASSWORD, payload=PAYLOAD, *, kdf="pbkdf2", dati
             "config": {"json_size": "12288", "keyslots_size": "16744448"}}
     if modifica:
         modifica(meta)
-    testo = json_grezzo if json_grezzo is not None else json.dumps(meta).encode()
-    testa = bytearray(4096)
-    testa[0:8] = b"LUKS\xba\xbe\x00\x02"
-    testa[8:16] = struct.pack(">Q", 16384)
-    testa[72:78] = b"sha256"
-    area_json = testo + bytes(12288 - len(testo))
+    for i_s, p_ in (prio or {}).items():
+        meta["keyslots"][i_s]["priority"] = p_
+    meta1 = copy.deepcopy(meta)
+    if modifica1:
+        modifica1(meta1)
+    testo = json_grezzo if json_grezzo is not None else json.dumps(meta1).encode()
+    primaria = testa_luks2(testo, seqid1)
+    secondaria = testa_luks2(json_grezzo if json_grezzo is not None else json.dumps(meta).encode(), seqid2, True) if con_secondaria else bytes(16384)
     cifrati = cifra(dati, master, payload + bytes(-len(payload) % sector), sector, iv_tweak) if dati.startswith("aes-") else payload
-    return (bytes(testa) + area_json + bytes(16384) + area_dati + bytes(OFFSET_DATI - 32768 - len(area_dati))
+    return (primaria + secondaria + area_dati + bytes(OFFSET_DATI - 32768 - len(area_dati))
             + cifrati + bytes(coda))
 
 
@@ -873,12 +889,181 @@ class ProvaLuks2Sintetico(unittest.TestCase):
 
     def test_intestazione_troncata_o_con_dimensione_assurda(self):
         v = costruisci_luks2()
-        self.assertIn("intestazione assente o troncata", self.errore(v[:2000]))
+        err = self.errore(v[:2000])
+        self.assertIn("intestazione assente o troncata", err)
+        self.assertIn("nessuna delle due", err)
         self.assertIn("area JSON troncata", self.errore(v[:8000]))
-        sbagliato = bytearray(v); sbagliato[8:16] = struct.pack(">Q", 100)
-        self.assertIn("dimensione dell'intestazione non valida", self.errore(bytes(sbagliato)))
-        enorme = bytearray(v); enorme[8:16] = struct.pack(">Q", 1 << 40)
-        self.assertIn("dimensione dell'intestazione non valida", self.errore(bytes(enorme)))
+        for valore, atteso in ((100, "dimensione dell'intestazione non valida"), (1 << 40, "dimensione dell'intestazione non valida")):
+            sbagliato = bytearray(v)
+            sbagliato[8:16] = struct.pack(">Q", valore)                      # primaria
+            sbagliato[16384 + 8:16384 + 16] = struct.pack(">Q", valore)      # secondaria
+            self.assertIn(atteso, self.errore(bytes(sbagliato)))
+
+    # ---- copia secondaria, checksum, seqid
+    def corrompi(self, volume, *posizioni):
+        v = bytearray(volume)
+        for p in posizioni:
+            v[p] ^= 0xFF
+        return bytes(v)
+
+    def test_primaria_corrotta_usa_la_secondaria(self):
+        v = costruisci_luks2()
+        r = self.ok(self.corrompi(v, 4096 + 20))                  # un byte del JSON primario
+        h = r["luks2"]["intestazione"]
+        self.assertEqual(h["usata"], "secondaria")
+        self.assertTrue(h["primaria"].startswith("corrotta"))
+        self.assertIn("checksum", h["primaria"])
+        self.assertTrue(h["secondaria"].startswith("valida"))
+        self.assertTrue(any("primaria" in a and "secondaria" in a for a in r["avvisi"]))
+
+    def test_primaria_con_magic_o_dimensione_rovinati(self):
+        v = costruisci_luks2()
+        self.assertEqual(self.ok(self.corrompi(v, 0), "--formato", "luks")["luks2"]["intestazione"]["usata"], "secondaria")
+        self.uscita.unlink()
+        r = self.ok(self.corrompi(v, 12))                         # hdr_size primaria rovinato: secondaria cercata alle posizioni standard
+        self.assertEqual(r["luks2"]["intestazione"]["usata"], "secondaria")
+
+    def test_secondaria_corrotta_si_usa_la_primaria_e_si_avvisa(self):
+        v = costruisci_luks2()
+        r = self.ok(self.corrompi(v, 16384 + 4096 + 20))
+        h = r["luks2"]["intestazione"]
+        self.assertEqual(h["usata"], "primaria")
+        self.assertTrue(h["secondaria"].startswith("corrotta"))
+        self.assertTrue(any("secondaria" in a for a in r["avvisi"]))
+
+    def test_checksum_errato_senza_altre_copie(self):
+        v = costruisci_luks2(con_secondaria=False)
+        err = self.errore(self.corrompi(v, 448))                  # il solo campo csum
+        self.assertIn("checksum dell'intestazione non valido", err)
+        self.assertIn("nessuna delle due", err)
+
+    def test_entrambe_corrotte(self):
+        err = self.errore(self.corrompi(costruisci_luks2(), 4096 + 20, 16384 + 4096 + 20))
+        self.assertIn("nessuna delle due intestazioni è valida", err)
+        self.assertIn("primaria: checksum", err)
+        self.assertIn("secondaria: a 16384 byte: checksum", err)
+
+    def test_secondaria_piu_recente_vince(self):
+        def piccolo(m): m["segments"]["0"]["size"] = "8192"
+        v = costruisci_luks2(modifica1=piccolo, seqid1=3, seqid2=4)        # la secondaria ha la dimensione piena
+        r = self.ok(v)
+        self.assertEqual((r["luks2"]["intestazione"]["usata"], r["luks2"]["intestazione"]["seqid"]), ("secondaria", 4))
+        self.assertEqual(r["uscita_dimensione"], len(PAYLOAD))
+        self.assertTrue(any("più recente" in a for a in r["avvisi"]))
+
+    def test_primaria_piu_recente_o_pari_vince(self):
+        def piccolo(m): m["segments"]["0"]["size"] = "8192"
+        r = self.ok(costruisci_luks2(modifica1=piccolo, seqid1=5, seqid2=4), atteso=PAYLOAD[:8192])
+        self.assertEqual(r["uscita_dimensione"], 8192)
+        self.uscita.unlink()
+        r = self.ok(costruisci_luks2(modifica1=piccolo, seqid1=4, seqid2=4), atteso=PAYLOAD[:8192])
+        self.assertEqual(r["luks2"]["intestazione"]["usata"], "primaria")
+        self.assertEqual(r["avvisi"], [])
+
+    def test_secondaria_oltre_la_fine_e_algoritmo_checksum(self):
+        v = costruisci_luks2()
+        err = self.errore(self.corrompi(v[:16384 + 100], 4096 + 20))      # secondaria troncata e primaria corrotta
+        self.assertIn("nessuna delle due", err)
+        alg = bytearray(v)
+        alg[72:104] = b"md5".ljust(32, b"\0")
+        self.assertIn("algoritmo del checksum 'md5'", self.errore(bytes(alg)[:16384]))
+
+    def test_secondaria_con_hdr_size_diverso_dalla_posizione(self):
+        v = bytearray(costruisci_luks2())
+        v[16384 + 8:16384 + 16] = struct.pack(">Q", 32768)        # dichiara 32 KiB ma sta a 16 KiB
+        err = self.errore(self.corrompi(bytes(v), 4096 + 20))
+        self.assertIn("diversa dalla posizione", err)
+
+    def test_checksum_sha512(self):
+        v = bytearray(costruisci_luks2())
+        meta = json.dumps(json.loads(bytes(v[4096:16384]).split(b"\0")[0])).encode()
+        v[0:16384] = testa_luks2(meta, 1, False, "sha512")
+        self.ok(bytes(v))
+
+    # ---- keyslot con KDF/cifrario sconosciuto, priority
+    def test_keyslot_con_kdf_sconosciuto_saltato_poi_valido(self):
+        def mod(m):
+            m["keyslots"]["0"]["kdf"]["type"] = "scrypt"            # keyslot 0 inutilizzabile
+        r = self.ok(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], modifica=mod))
+        self.assertEqual(r["luks2"]["keyslot"], 1)
+        self.assertTrue(any("keyslot 0 saltato" in a and "scrypt" in a for a in r["avvisi"]))
+
+    def test_keyslot_con_cifrario_sconosciuto_saltato_senza_kdf(self):
+        def mod(m): m["keyslots"]["0"]["area"]["encryption"] = "serpent-xts-plain64"
+        r = self.ok(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], modifica=mod))
+        self.assertEqual(r["luks2"]["keyslot"], 1)
+
+    def test_tutti_i_keyslot_inutilizzabili_errore_con_motivi(self):
+        def mod(m): m["keyslots"]["0"]["kdf"]["type"] = "scrypt"
+        err = self.errore(costruisci_luks2(modifica=mod))
+        self.assertIn("nessun keyslot utilizzabile", err)
+        self.assertIn("keyslot 0", err)
+        self.assertIn("scrypt", err)
+
+    def test_passphrase_errata_con_un_keyslot_saltato(self):
+        self.pw.write_text("sbagliata")
+        def mod(m): m["keyslots"]["0"]["kdf"]["type"] = "scrypt"
+        err = self.errore(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], modifica=mod))
+        self.assertIn("passphrase errata (provati i keyslot 1", err)
+        self.assertIn("saltati", err)
+
+    def test_priority_alta_provata_per_prima(self):
+        # keyslot 0 e 1 con la stessa passphrase non esiste: si distingue dall'ordine di prova col keyslot 0 inutilizzabile
+        r = self.ok(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], prio={"1": 2}))
+        self.assertEqual(r["luks2"]["keyslot"], 1)
+        provati = []
+        vero = pi._deriva_chiave
+        def spia(kdf, pw, lung, mem=None):
+            provati.append(kdf["salt"])
+            return vero(kdf, pw, lung, mem)
+        pi._deriva_chiave = spia
+        try:
+            v = costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], prio={"1": 2})
+            m = json.loads(v[4096:16384].split(b"\0")[0])
+            self.uscita.unlink()
+            self.ok(v)
+        finally:
+            pi._deriva_chiave = vero
+        self.assertEqual(provati, [m["keyslots"]["1"]["kdf"]["salt"]])      # il keyslot 0 non è stato nemmeno tentato
+
+    def test_priority_normale_prima_dell_alta_assente(self):
+        # senza priority il keyslot 0 (altra passphrase) si prova prima, poi l'1: entrambi provati
+        provati = []
+        vero = pi._deriva_chiave
+        def spia(kdf, pw, lung, mem=None):
+            provati.append(1)
+            return vero(kdf, pw, lung, mem)
+        pi._deriva_chiave = spia
+        try:
+            self.ok(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)]))
+        finally:
+            pi._deriva_chiave = vero
+        self.assertEqual(len(provati), 2)
+
+    def test_priority_ignore_non_provato_se_ce_ne_sono_altri(self):
+        v = costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], prio={"1": 0})       # il keyslot giusto è "ignore"
+        err = self.errore(v)
+        self.assertIn("passphrase errata (provati i keyslot 0", err)
+        self.assertNotIn("1,", err.replace("keyslot 0", ""))
+
+    def test_priority_ignore_usato_se_e_il_solo(self):
+        r = self.ok(costruisci_luks2(prio={"0": 0}))
+        self.assertTrue(any("priority 0" in a for a in r["avvisi"]))
+
+    def test_priority_ignore_avvisata_e_priority_non_numerica(self):
+        r = self.ok(costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)], prio={"0": 0, "1": "alta"}))
+        self.assertTrue(any("non provati: 0" in a for a in r["avvisi"]))
+
+    # ---- limite di memoria Argon2
+    def test_limite_memoria_argon2(self):
+        def mod(m): m["keyslots"]["0"]["kdf"]["memory"] = 4 * 1024 * 1024          # 4 GiB dichiarati
+        err = self.errore(costruisci_luks2(kdf="argon2id", modifica=mod), "--memoria-max-mib", "1024")
+        self.assertIn("Argon2 richiede 4096 MiB", err)
+        self.assertIn("--memoria-max-mib 1024", err)
+        self.assertIn("non allocata", err)
+
+    def test_limite_memoria_non_superato(self):
+        self.ok(costruisci_luks2(kdf="argon2id"), "--memoria-max-mib", "1")
 
     def test_requisiti_obbligatori_integrita_segmenti(self):
         def req(m): m["config"]["requirements"] = {"mandatory": ["online-reencrypt"]}

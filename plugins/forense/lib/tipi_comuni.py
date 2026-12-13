@@ -31,4 +31,5 @@ def campi_startup_items() -> list[Campo]:
         Campo("Percorso del file di avvio", "testo", ruolo="percorso", in_impronta=False,
               descrizione="percorso sul volume del file nella cartella di avvio"),
         Campo("Dimensione del file di avvio", "intero", ruolo="dimensione", in_impronta=False),
+        Campo("RunAtLoad", "testo", descrizione="macOS launchd: l'elemento parte al caricamento (true/false)"),
     ]

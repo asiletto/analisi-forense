@@ -31,6 +31,7 @@ plugins/forense/
 │   ├── registro.py               hive del registro in sola lettura + replay dei log di transazione (UNICO), profilo/SID degli hive utente
 │   ├── shellitem.py              decodifica degli elementi shell (Shellbags, LNK, jump list)
 │   ├── flusso.py                 ossatura dei parser "in flusso" (documenti, media, cifrati): Lettore con hash, lettore da mappa dei blocchi (file ext cancellati), OLE, ambito, ripresa
+│   ├── protobuf_minimo.py        decodificatore Protocol Buffers puro Python (varint, campi a lunghezza prefissata), per i protobuf di Android
 │   ├── tipi_comuni.py            campi dei tipi scritti da più parser ("Startup Items")
 │   ├── tipi-riferimento.tsv            nomi dei tipi e dei campi dello strumento di riferimento
 │   ├── schema-rev2.sql … 4.sql   aggiunte retrocompatibili dello schema (migrazione automatica)

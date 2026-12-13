@@ -15,8 +15,8 @@ Ingresso
 - un ARCHIVIO TAR (anche .tar.gz): letto IN FLUSSO con `tarfile` (modo `r|*`), una sola passata, senza mai
   scrivere l'archivio su disco. Si scrivono in `CASO/estratti/A1/<percorso>` SOLO i file che servono ai parser e
   il cui contenuto torna: database SQLite (firma `SQLite format 3`) e i loro WAL (firma WAL), XML di Android
-  (testo senza NUL o ABX), file di testo (`build.prop`, `packages.list`, `bt_config.conf`). Tutto il resto (APK, `.so`,
-  `.dex`, eseguibili, media, cache, protobuf) NON si scrive mai: si registrano percorso, dimensione, date, hash
+  (testo senza NUL o ABX), usagestats e `mappings` in protobuf (struttura decodificabile per intero), file di testo (`build.prop`, `packages.list`, `bt_config.conf`). Tutto il resto (APK, `.so`,
+  `.dex`, eseguibili, media, cache, allegati MMS) NON si scrive mai: si registrano percorso, dimensione, date, hash
   (MD5, SHA-1, SHA-256 calcolati mentre il file scorre) e collegamento simbolico.
 
 Protezioni (stessa politica di `archivi`/`lib/archivio.py`): nomi con `..` o assoluti scartati e contati; limite al
@@ -52,6 +52,7 @@ sys.path.insert(0, str(PLUGIN / "lib"))
 import android            # noqa: E402
 import casodb             # noqa: E402
 import parser_comune      # noqa: E402
+import protobuf_minimo as pb   # noqa: E402
 import tempo              # noqa: E402
 from immagine import modello_a_regex   # noqa: E402
 
@@ -61,9 +62,11 @@ BLOCCO = 1 << 20
 CAP_SQLITE = 4 << 30           # byte: un database più grande non si scrive su disco
 CAP_TESTO = 256 << 20          # byte: XML/testo di configurazione
 CAP_TESTA = 64 << 10           # byte guardati per decidere se un file è testo
+CAP_USAGESTATS = 128 << 20     # byte: un file usagestats (XML o protobuf) più grande non si scrive
 
 NOMI_SQLITE = {"mmssms.db", "bugle_db", "calllog.db", "contacts2.db", "accounts_ce.db", "accounts_de.db",
-               "history", "web data", "favicons", "top sites", "shortcuts", "network action predictor", "cookies"}
+               "history", "web data", "favicons", "top sites", "shortcuts", "network action predictor", "cookies",
+               "places.sqlite", "cookies.sqlite", "formhistory.sqlite", "favicons.sqlite"}
 NOMI_XML = {"packages.xml", "wificonfigstore.xml", "settings_global.xml", "settings_secure.xml",
             "settings_system.xml"}
 NOMI_TESTO = {"build.prop", "packages.list", "bt_config.conf"}
@@ -76,7 +79,9 @@ def modelli_ingresso() -> list[str]:
         modelli += v["ingresso"]
     for v in parser_comune.leggi_registro(BROWSER_TOML):
         if v["nome"] == "sqlite-browser":
-            modelli += [m for m in v["ingresso"] if "app_chrome" in m]
+            modelli += [m for m in v["ingresso"] if "app_chrome" in m or "app_sbrowser" in m]
+        elif v["nome"] == "firefox":
+            modelli += [m for m in v["ingresso"] if m.startswith("**/org.mozilla.")]
     return modelli
 
 
@@ -126,9 +131,26 @@ def blocco_valido(categoria: str, testa: bytes) -> bool:
         if testa[:4] == android.FIRMA_ABX:
             return True
         t = testa.lstrip(b"\xef\xbb\xbf \t\r\n")
-        return t[:1] == b"<" and sembra_testo(testa) and b"<!entity" not in testa.lower() \
-            and b"<!doctype" not in testa.lower()
+        if t[:1] == b"<":
+            return sembra_testo(testa) and b"<!entity" not in testa.lower() and b"<!doctype" not in testa.lower()
+        return categoria == "usagestats" and pb.prefisso_valido(testa)     # protobuf (Android 10+) e `mappings`
     return sembra_testo(testa)             # testo
+
+
+def e_protobuf(testa: bytes) -> bool:
+    """Un file usagestats che non è XML né ABX: protobuf (Android 10+)."""
+    t = testa.lstrip(b"\xef\xbb\xbf \t\r\n")
+    return testa[:4] != android.FIRMA_ABX and t[:1] != b"<"
+
+
+def protobuf_completo(percorso: Path) -> bool:
+    """Il file protobuf scritto si decodifica per intero (è già sul disco, di dimensione limitata)."""
+    try:
+        for _ in pb.campi(percorso.read_bytes()):
+            pass
+        return True
+    except pb.ErroreProtobuf:
+        return False
 
 
 class Fermata(Exception):
@@ -159,11 +181,13 @@ class Stato:
         self.byte_estratti = 0
         self.rifiutati: list[str] = []
         self.non_sqlite = 0
-        self.usagestats_protobuf = 0
+        self.usagestats_protobuf = 0          # file usagestats protobuf (e `mappings`) scritti: li decodifica app.py
+        self.usagestats_non_validi = 0         # file usagestats né XML né protobuf valido: non scritti
         self.nomi_scartati = 0
         self.troncato = False
         self.fermato: str | None = None
         self.ultimo: str | None = None
+        self.testa = b""                       # primi byte dell'ultimo file letto (per la firma degli allegati)
 
 
 def _hash_nuovi(senza_hash: bool):
@@ -183,9 +207,12 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
     tmp = None
     scritti = 0
     rifiutato = False
-    cap = CAP_SQLITE if categoria in ("sqlite", "wal") else CAP_TESTO
+    cap = CAP_SQLITE if categoria in ("sqlite", "wal") else CAP_USAGESTATS if categoria == "usagestats" else CAP_TESTO
     primo = True
+    primo_blocco = True
+    stato.testa = b""
     solo_testo = False
+    protobuf = False
     try:
         while True:
             blocco = lettura(BLOCCO)
@@ -193,6 +220,9 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
                 break
             if controllo:
                 controllo()
+            if primo_blocco:
+                primo_blocco = False
+                stato.testa = bytes(blocco[:64])
             if h:
                 for x in h:
                     x.update(blocco)
@@ -204,9 +234,8 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
                         if categoria in ("sqlite", "wal"):
                             stato.non_sqlite += 1
                         if categoria == "usagestats":
-                            stato.usagestats_protobuf += 1
-                        else:
-                            stato.rifiutati.append(nome)
+                            stato.usagestats_non_validi += 1
+                        stato.rifiutati.append(nome)
                         continue
                     if dimensione > cap or stato.byte_estratti + dimensione > args.max_byte_estratti:
                         rifiutato = True
@@ -217,8 +246,9 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
                         rifiutato = True
                         stato.rifiutati.append(nome + " (fuori dalla cartella)")
                         continue
-                    solo_testo = categoria == "testo" or (blocco[:4] != android.FIRMA_ABX and categoria != "sqlite"
-                                                          and categoria != "wal")
+                    protobuf = categoria == "usagestats" and e_protobuf(blocco)
+                    solo_testo = not protobuf and (categoria == "testo" or (
+                        blocco[:4] != android.FIRMA_ABX and categoria != "sqlite" and categoria != "wal"))
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     tmp = dest.with_name(dest.name + ".parziale")
                     out = open(tmp, "wb")
@@ -236,8 +266,16 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
         if out is not None:
             out.close()
             out = None
+            if protobuf and not protobuf_completo(tmp):
+                stato.usagestats_non_validi += 1
+                stato.rifiutati.append(nome + " (protobuf non valido)")
+                tmp.unlink(missing_ok=True)
+                tmp = None
+                return None, _esadecimali(h), 0
             finale = tmp.with_name(tmp.name[:-len(".parziale")])
             os.replace(tmp, finale)
+            if protobuf:
+                stato.usagestats_protobuf += 1
             tmp = None
             stato.estratti += 1
             stato.byte_estratti += scritti
@@ -250,7 +288,13 @@ def tratta_file(nome: str, lettura, dimensione: int, categoria: str | None, base
             tmp.unlink(missing_ok=True)       # archivio troncato a metà di un file: nessun file parziale
 
 
-def riga_sorgente(nome, padre, dimensione, mtime, hashes, link=None):
+def firma_allegato(nome: str, testa: bytes) -> str | None:
+    """Gli allegati MMS (`app_parts/`) non si scrivono mai: del file si tiene il tipo dedotto dalla firma, calcolato
+    sul primo blocco mentre scorre in flusso (colonna `tipo_rilevato` di `sorgente`, letta da `messaggi.py`)."""
+    return android.tipo_da_firma(testa) if "/app_parts/" in "/" + nome and testa else None
+
+
+def riga_sorgente(nome, padre, dimensione, mtime, hashes, link=None, firma=None):
     r = {"tipo": "file", "padre_id": padre, "percorso": nome, "voce_mft": nome[-240:], "dimensione": dimensione,
          "md5": hashes[0], "sha1": hashes[1], "sha256": hashes[2]}
     if mtime:
@@ -258,6 +302,8 @@ def riga_sorgente(nome, padre, dimensione, mtime, hashes, link=None):
         r["modificato_utc"] = i.iso if i else None
     if link:
         r["collegamento_a"] = link
+    if firma:
+        r["tipo_rilevato"] = firma
     return r
 
 
@@ -304,7 +350,7 @@ def da_archivio(caso, es, sorgente: Path, base: Path, padre: int, regex, stato: 
                 lettore = t.extractfile(m)
                 scritto, hashes, _n = tratta_file(nome, lettore.read, m.size, categoria, base, stato, args,
                                                   controllo=controllo)
-                riga = riga_sorgente(nome, padre, m.size, m.mtime, hashes)
+                riga = riga_sorgente(nome, padre, m.size, m.mtime, hashes, firma=firma_allegato(nome, stato.testa))
                 if scritto is not None:
                     sid = caso.cerca_sorgente(nome, padre_id=padre)
                     if sid is None:
@@ -347,15 +393,25 @@ def da_cartella(caso, es, sorgente: Path, padre: int, regex, stato: Stato, args)
                 continue                               # lo leggono i parser, direttamente dalla cartella
             st = p.stat()
             h = _hash_nuovi(args.senza_hash)
+            testa = b""
+            legge = bool(h) or "/app_parts/" in "/" + nome         # senza hash, solo gli allegati (primo blocco)
             try:
-                with open(p, "rb") as f:
-                    while h and (b := f.read(BLOCCO)):
-                        for x in h:
-                            x.update(b)
+                if legge:
+                    with open(p, "rb") as f:
+                        primo = True
+                        while b := f.read(BLOCCO):
+                            if primo:
+                                primo = False
+                                testa = b[:64]
+                            for x in h or ():
+                                x.update(b)
+                            if not h:
+                                break
             except OSError as e:
                 es.errore("file non leggibile", dove=nome, eccezione=e)
                 h = None
-            righe.append(riga_sorgente(nome, padre, st.st_size, st.st_mtime, _esadecimali(h)))
+            righe.append(riga_sorgente(nome, padre, st.st_size, st.st_mtime, _esadecimali(h),
+                                       firma=firma_allegato(nome, testa)))
     return righe
 
 
@@ -398,7 +454,7 @@ def principale(argv=None) -> int:
     voci = [v for v in parser_comune.leggi_registro(SKILL / "parser.toml") if v["attivo"]]
     if args.solo:
         voluti = {x.strip() for x in args.solo.split(",") if x.strip()}
-        sconosciuti = voluti - {v["nome"] for v in voci}
+        sconosciuti = voluti - {v["nome"] for v in voci} - {"sqlite-browser", "firefox"}
         if sconosciuti:
             print(f"errore: parser sconosciuti: {', '.join(sorted(sconosciuti))}", file=sys.stderr)
             return 2
@@ -434,9 +490,9 @@ def principale(argv=None) -> int:
             if stato.non_sqlite:
                 es.avviso(f"{stato.non_sqlite} database senza firma SQLite (probabile cifratura FBE non decifrata o "
                           "file danneggiati): non estratti", dove="archivio")
-            if stato.usagestats_protobuf:
-                es.avviso(f"{stato.usagestats_protobuf} file usagestats non XML (protobuf di Android 10+): "
-                          "non decodificati", dove="archivio")
+            if stato.usagestats_non_validi:
+                es.avviso(f"{stato.usagestats_non_validi} file usagestats né XML né protobuf valido: non estratti",
+                          dove="archivio")
             es.nota = (f"{stato.membri} membri, {stato.file} file, {stato.estratti} estratti"
                        + (", archivio troncato" if stato.troncato else ""))
     except KeyboardInterrupt:
@@ -458,23 +514,26 @@ def principale(argv=None) -> int:
                               "n_avvisi": riep.get("n_avvisi")})
             except FileNotFoundError as e:
                 esiti.append({"parser": v["nome"], "uscita": 127, "stato": "non lanciato", "errore": str(e)})
-        # l'esecuzione di Chrome/Edge su Android è di artefatti-browser
-        if not args.solo or "sqlite-browser" in args.solo.split(","):
-            script = PLUGIN / "skills" / "artefatti-browser" / "scripts" / "sqlite_browser.py"
+        # Chrome/Edge/Samsung Internet (sqlite-browser) e Firefox su Android sono di artefatti-browser
+        for nome_parser, nome_script in (("sqlite-browser", "sqlite_browser.py"), ("firefox", "firefox.py")):
+            if args.solo and nome_parser not in args.solo.split(","):
+                continue
+            script = PLUGIN / "skills" / "artefatti-browser" / "scripts" / nome_script
             try:
                 r = subprocess.run(["uv", "run", "--quiet", str(script), "--caso", str(cartella), "--ingresso",
                                     str(ingresso), "--ambito", args.ambito], capture_output=True, text=True)
                 riep = ultima_riga_json(r.stdout) or {}
-                esiti.append({"parser": "sqlite-browser", "uscita": r.returncode, "stato": riep.get("stato"),
+                esiti.append({"parser": nome_parser, "uscita": r.returncode, "stato": riep.get("stato"),
                               "n_hit": riep.get("n_hit"), "n_errori": riep.get("n_errori"),
                               "n_avvisi": riep.get("n_avvisi")})
             except FileNotFoundError as e:
-                esiti.append({"parser": "sqlite-browser", "uscita": 127, "stato": "non lanciato", "errore": str(e)})
+                esiti.append({"parser": nome_parser, "uscita": 127, "stato": "non lanciato", "errore": str(e)})
     print(json.dumps({"fase": "elabora-android", "caso": str(cartella), "ambito": args.ambito,
                       "membri": stato.membri, "file": stato.file, "estratti": stato.estratti,
                       "byte_estratti": stato.byte_estratti, "rifiutati": stato.rifiutati[:20],
                       "n_rifiutati": len(stato.rifiutati), "non_sqlite": stato.non_sqlite,
-                      "usagestats_protobuf": stato.usagestats_protobuf, "nomi_scartati": stato.nomi_scartati,
+                      "usagestats_protobuf": stato.usagestats_protobuf,
+                      "usagestats_non_validi": stato.usagestats_non_validi, "nomi_scartati": stato.nomi_scartati,
                       "troncato": stato.troncato, "fermato": stato.fermato, "parser": esiti}, ensure_ascii=False))
     return codice
 

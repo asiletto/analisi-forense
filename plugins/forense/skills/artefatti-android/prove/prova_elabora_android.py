@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "artefatti-browser"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "artefatti-browser" / "scripts"))
 import sintetici_android as S   # noqa: E402
 import sintetici as SB          # noqa: E402  (database Chrome sintetici di artefatti-browser)
+import prova_firefox as PF      # noqa: E402  (places.sqlite sintetico di artefatti-browser)
 import casodb                   # noqa: E402
 
 E = S.carica("elabora-android.py")
@@ -119,7 +120,15 @@ class ProvaFunzioni(unittest.TestCase):
         self.assertFalse(E.blocco_valido("xml", b"<!DOCTYPE a [<!ENTITY x 'y'>]><a/>"))
         self.assertFalse(E.blocco_valido("xml", b"<!entity x>"))
         self.assertFalse(E.blocco_valido("xml", b"<a>\x00</a>"))
-        self.assertFalse(E.blocco_valido("usagestats", b"\x0a\x03abc"))
+        self.assertFalse(E.blocco_valido("usagestats", b"\x0a\x03abc\x00\x01protobuf"))   # campo 0
+        self.assertTrue(E.blocco_valido("usagestats", S.pb_v(1, 5) + S.pb_l(2, "ab")))     # protobuf
+        self.assertFalse(E.blocco_valido("xml", S.pb_v(1, 5) + S.pb_l(2, "ab")))           # solo usagestats ammette protobuf
+        self.assertTrue(E.e_protobuf(S.pb_v(1, 5)))
+        self.assertFalse(E.e_protobuf(b"  <a/>"))
+        self.assertFalse(E.e_protobuf(b"ABX\x00"))
+        self.assertEqual(E.firma_allegato("data/data/x/app_parts/PART_1", b"\xff\xd8\xff\xe0"), "image/jpeg")
+        self.assertIsNone(E.firma_allegato("data/data/x/files/PART_1", b"\xff\xd8\xff\xe0"))
+        self.assertIsNone(E.firma_allegato("data/data/x/app_parts/PART_1", b""))
         self.assertTrue(E.blocco_valido("testo", b"ro.a=b\n"))
         self.assertFalse(E.blocco_valido("testo", b"\x00\x01"))
 
@@ -137,6 +146,13 @@ class ProvaFunzioni(unittest.TestCase):
             "data/system/build.prop": "testo", "data/system_ce/0/accounts_ce.db": "sqlite",
             "data/system_de/0/accounts_de.db": "sqlite",
             "data/system/usagestats/0/daily/123": "usagestats",
+            "data/system/usagestats/0/mappings": "usagestats",
+            "data/system_ce/0/usagestats/mappings": "usagestats",
+            "data/data/com.sec.android.app.sbrowser/app_sbrowser/Default/History": "sqlite",
+            "data/data/com.sec.android.app.sbrowser.beta/app_sbrowser/Default/Cookies-wal": "wal",
+            "data/data/org.mozilla.firefox/files/mozilla/ab12.default/places.sqlite": "sqlite",
+            "data/data/org.mozilla.fenix/databases/places.sqlite-wal": "wal",
+            "data/data/org.mozilla.firefox_beta/files/places.sqlite": "sqlite",
             "data/system_ce/0/usagestats/daily/123": "usagestats",
             "user/10/com.android.providers.telephony/databases/mmssms.db": "sqlite",
         }
@@ -153,6 +169,7 @@ class ProvaFunzioni(unittest.TestCase):
         for m in E.modelli_ingresso():
             esempio = m.replace("**/", "data/").replace("*", "0").replace("{,-wal}", "")
             esempio = esempio.replace("{calllog,contacts2}", "calllog").replace("{global,secure,system}", "global")
+            esempio = esempio.replace("{places,cookies,formhistory,favicons}", "places").replace("{databases,files}", "files")
             esempio = esempio.replace("{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}", "History")
             self.assertIsNotNone(E.categoria_di(esempio, regex), (m, esempio))
 
@@ -175,12 +192,12 @@ class ProvaElabora(unittest.TestCase):
                 self.assertEqual(codice, 0)
                 self.assertFalse(riep["troncato"])
                 self.assertEqual(riep["nomi_scartati"], 1)              # il nome con '..'
-                self.assertEqual(riep["usagestats_protobuf"], 1)
+                self.assertEqual((riep["usagestats_protobuf"], riep["usagestats_non_validi"]), (0, 1))
                 esiti = {p["parser"]: p for p in riep["parser"]}
                 self.assertEqual(set(esiti), {"messaggi-android", "chiamate-contatti-android", "app-android",
-                                              "dispositivo-android", "connettivita-android", "sqlite-browser"})
+                                              "dispositivo-android", "connettivita-android", "sqlite-browser", "firefox"})
                 self.assertTrue(all(p["uscita"] == 0 and p["stato"] == "riuscita" for p in esiti.values()), esiti)
-                self.assertEqual(esiti["messaggi-android"]["n_hit"], 16)
+                self.assertEqual(esiti["messaggi-android"]["n_hit"], 17)
                 self.assertEqual(esiti["app-android"]["n_hit"], 3 + 3 + 2)    # xml + lista + usagestats
                 self.assertEqual(esiti["connettivita-android"]["n_hit"], 6 + 3)
                 self.assertEqual(esiti["sqlite-browser"]["n_errori"], 0)
@@ -211,6 +228,87 @@ class ProvaElabora(unittest.TestCase):
             finally:
                 c.chiudi()
 
+    def test_allegati_usagestats_samsung_firefox(self):
+        """TAR con allegati MMS in app_parts (mai scritti: hash e firma in flusso), usagestats protobuf V1/V2 con
+        mappings, Samsung Internet e Firefox per Android."""
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sorg = base / "src" / "data"
+            pkg = sorg / "data" / "com.android.providers.telephony"
+            S.mmssms_allegati(pkg / "databases" / "mmssms.db")
+            for nome, dati in (("PART_1.jpg", S.JPEG), ("PART_2.3gp", S.JPEG), ("PART_4.png", S.PNG)):
+                S.scrivi(pkg / "app_parts" / nome, dati)
+            us = sorg / "system" / "usagestats" / "0"
+            S.scrivi(us / "daily" / "1577934245000", S.usagestats_v1())
+            S.scrivi(us / "weekly" / "1577934245000", S.usagestats_v2())
+            S.scrivi(us / "mappings", S.MAPPINGS_V2)
+            S.scrivi(us / "monthly" / "1577934245000", S.usagestats_v1()[:-3] + b"\x00\x00")    # protobuf rotto a metà
+            S.scrivi(us / "yearly" / "1577934245000", b"\x00\x01\x02 non protobuf")
+            SB.crea_history(sorg / "data" / "com.sec.android.app.sbrowser" / "app_sbrowser" / "Default" / "History")
+            profilo = sorg / "data" / "org.mozilla.firefox" / "files" / "mozilla" / "ab.default"
+            profilo.mkdir(parents=True)
+            PF.crea_places_recente(profilo / "places.sqlite")
+            tar = crea_tar(base / "a.tar.gz", base / "src")
+            caso = base / "caso"
+            for _ in range(2):                                              # il rilancio non crea doppioni
+                codice, riep = lancia(["--caso", str(caso), "--sorgente", str(tar)])
+                self.assertEqual(codice, 0)
+                esiti = {p["parser"]: p for p in riep["parser"]}
+                self.assertEqual((riep["usagestats_protobuf"], riep["usagestats_non_validi"]), (3, 2))   # v1, v2, mappings
+                self.assertGreater(esiti["firefox"]["n_hit"], 0)
+                self.assertEqual(esiti["firefox"]["n_errori"], 0)
+                self.assertGreater(esiti["sqlite-browser"]["n_hit"], 0)
+                self.assertEqual(esiti["messaggi-android"]["n_hit"], 2 + 10)
+                self.assertEqual(esiti["app-android"]["n_hit"], 2 + 4 + 3 + 4)
+            sulle = file_sotto(caso / "estratti" / "A1")
+            self.assertFalse(any("app_parts" in x for x in sulle))              # gli allegati non si scrivono mai
+            self.assertIn("data/system/usagestats/0/weekly/1577934245000", sulle)
+            self.assertIn("data/system/usagestats/0/mappings", sulle)
+            self.assertFalse(any(x.endswith(("monthly/1577934245000", "yearly/1577934245000")) for x in sulle))
+            tutto = b"".join(p.read_bytes() for p in caso.rglob("*") if p.is_file())
+            self.assertNotIn(b"CONTENUTO-ALLEGATO", tutto)
+            c = casodb.apri(caso, sola_lettura=True)
+            try:
+                r = c.db.execute("SELECT sha256, dimensione, tipo_rilevato FROM sorgente "
+                                 "WHERE percorso LIKE '%/app_parts/PART_1.jpg'").fetchall()
+                self.assertEqual([tuple(x) for x in r],
+                                 [(hashlib.sha256(S.JPEG).hexdigest(), len(S.JPEG), "image/jpeg")])
+                n = c.db.execute("SELECT count(*) FROM v_hit WHERE artefatto = 'Allegati MMS Android'").fetchone()[0]
+                self.assertEqual(n, 10)
+                tipi = {x[0] for x in c.db.execute("SELECT DISTINCT artefatto FROM v_hit")}
+                self.assertTrue({"Samsung Internet Web History", "Firefox Web History", "Uso app Android",
+                                 "Eventi uso app Android"} <= tipi)
+            finally:
+                c.chiudi()
+            al = {a["Nome file"]: a for a in S.hit(caso, "Allegati MMS Android") if a.get("Nome file")}
+            self.assertEqual(al["foto.jpg"]["SHA-256"], hashlib.sha256(S.JPEG).hexdigest())
+            self.assertEqual((al["foto.jpg"]["Dimensione (byte)"], al["foto.jpg"]["Tipo dalla firma"]),
+                             (len(S.JPEG), "image/jpeg"))
+            self.assertTrue(al["foto.jpg"]["Fonte del file"].startswith("registro"))
+            self.assertEqual(al["clip.3gp"]["Coerente con il tipo dichiarato"], "no")
+            self.assertEqual(al["orfana.png"]["SHA-256"], hashlib.sha256(S.PNG).hexdigest())
+            self.assertEqual(al["voce.amr"]["Presente nell'acquisizione"], "no")
+            self.assertEqual({h["Browser"] for h in S.hit(caso, "Firefox Web History")}, {"Firefox Android"})
+            # senza hash: dimensione e firma restano, gli hash no
+            codice, riep = lancia(["--caso", str(base / "caso2"), "--sorgente", str(tar), "--senza-hash", "--solo",
+                                   "messaggi-android"])
+            self.assertEqual(codice, 0)
+            foto = [a for a in S.hit(base / "caso2", "Allegati MMS Android") if a.get("Nome file") == "foto.jpg"][0]
+            self.assertEqual((foto["Dimensione (byte)"], foto["Tipo dalla firma"]), (len(S.JPEG), "image/jpeg"))
+            self.assertNotIn("SHA-256", foto)
+            # cartella estratta: gli allegati si leggono dalla cartella
+            codice, riep = lancia(["--caso", str(base / "caso3"), "--sorgente", str(base / "src"), "--solo",
+                                   "messaggi-android", "--senza-hash"])
+            foto = [a for a in S.hit(base / "caso3", "Allegati MMS Android") if a.get("Nome file") == "foto.jpg"][0]
+            self.assertEqual((foto["SHA-256"], foto["Fonte del file"].startswith("file letto")),
+                             (hashlib.sha256(S.JPEG).hexdigest(), True))
+            c = casodb.apri(base / "caso3", sola_lettura=True)
+            try:
+                r = c.db.execute("SELECT sha256, tipo_rilevato FROM sorgente WHERE percorso LIKE '%/app_parts/PART_1.jpg'").fetchone()
+                self.assertEqual(tuple(r), (None, "image/jpeg"))                 # senza hash: solo la firma
+            finally:
+                c.chiudi()
+
     def test_cartella_estratta_e_tar_semplice(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
@@ -221,7 +319,7 @@ class ProvaElabora(unittest.TestCase):
                                        "messaggi-android"])
                 self.assertEqual(codice, 0)
                 self.assertEqual([p["parser"] for p in riep["parser"]], ["messaggi-android"])
-                self.assertEqual(riep["parser"][0]["n_hit"], 16)
+                self.assertEqual(riep["parser"][0]["n_hit"], 17)
                 self.assertEqual(riep["estratti"], 0)                    # una cartella non si copia
                 self.assertFalse((base / "caso" / "estratti" / "A1" / "data").exists())
                 c = casodb.apri(base / "caso", sola_lettura=True)

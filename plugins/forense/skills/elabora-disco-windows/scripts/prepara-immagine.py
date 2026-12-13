@@ -31,6 +31,9 @@
   KDF argon2id/argon2i/pbkdf2, keyslot con splitter anti-forense, digest pbkdf2, segmento aes-xts-plain64 o
   aes-cbc-essiv:sha256 (anche aes-cbc-plain64), settori da 512 o 4096 byte. Altri cifrari: errore chiaro.
   Argon2 usa la memoria del keyslot (di solito 1 GiB, fino a oltre 4): lo script la dichiara nel riepilogo.
+  Intestazione LUKS2: controlla il checksum di primaria e secondaria; se la primaria è corrotta usa la secondaria
+  (con seqid più alto se entrambe valide) e lo dice nel riepilogo. Keyslot con KDF/cifrario sconosciuto: saltati
+  con avviso; rispetta `priority`. `--memoria-max-mib` limita la memoria Argon2.
   Il LUKS2 con integrità (dm-integrity), la ricifratura in corso e i keyslot a token/chiave esterna non sono letti.
 - LVM2: un volume logico per volta (--volume-logico NOME); senza il nome, se i volumi sono più d'uno,
   lo script li elenca e si ferma.
@@ -69,6 +72,10 @@ _CHIAVE_RIPRISTINO = re.compile(r"\d{6}(-\d{6}){7}")
 
 class ErrorePreparazione(Exception):
     """Errore atteso (formato, password, immagine danneggiata): messaggio chiaro per l'utente."""
+
+
+class ErroreDipendenza(ErrorePreparazione):
+    """Manca una libreria Python: riguarda tutto il volume, non un solo keyslot."""
 
 
 # --------------------------------------------------------------------------- segreti
@@ -283,6 +290,8 @@ def apri_luks(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict
     f.seek(0)
     if len(testa) == 8 and testa[:6] == b"LUKS\xba\xbe" and testa[6:8] == b"\x00\x02":
         return apri_luks2(f, segreto, args)
+    if testa[:6] != b"LUKS\xba\xbe" and _c_e_secondaria_luks2(f):      # primaria rovinata, ma la secondaria è LUKS2
+        return apri_luks2(f, segreto, args)
     pyluksde = _importa("pyluksde", "libluksde-python")
     v = pyluksde.volume()
     try:
@@ -345,23 +354,90 @@ def _dict(valore, nome: str) -> dict:
     return valore
 
 
-def leggi_intestazione_luks2(f: Finestra) -> dict:
-    """Il JSON dell'area di metadati LUKS2 (copia primaria)."""
-    f.seek(0)
+class _CopiaNonValida(Exception):
+    """Una copia dell'intestazione LUKS2 non è leggibile: il messaggio è il motivo."""
+
+
+def _leggi_copia_luks2(f: Finestra, offset: int, magic: bytes, atteso: int | None) -> tuple[dict, int, int]:
+    """Legge e verifica una copia dell'intestazione LUKS2 (binaria da 4 KiB + area JSON) a `offset`.
+    Controlla magic, versione, dimensione, checksum (campo csum, algoritmo csum_alg, calcolato su tutta
+    l'intestazione con il campo csum azzerato) e JSON. `atteso`: dimensione che la copia deve dichiarare
+    (la secondaria sta a offset = hdr_size). Restituisce (JSON, seqid, hdr_size)."""
+    if offset > f.lunghezza:
+        raise _CopiaNonValida("intestazione assente o troncata (oltre la fine dell'immagine)")
+    f.seek(offset)
     testa = f.read(LUKS2_TESTA)
-    if len(testa) < LUKS2_TESTA or testa[:6] != b"LUKS\xba\xbe" or testa[6:8] != b"\x00\x02":
-        raise ErrorePreparazione("LUKS2: intestazione assente o troncata")
+    if len(testa) < LUKS2_TESTA or testa[:6] != magic or testa[6:8] != b"\x00\x02":
+        raise _CopiaNonValida("intestazione assente o troncata (firma non trovata)")
     dimensione = struct.unpack(">Q", testa[8:16])[0]
     if not LUKS2_TESTA < dimensione <= LUKS2_MAX_AREA:
-        raise ErrorePreparazione(f"LUKS2: dimensione dell'intestazione non valida ({dimensione} byte): intestazione corrotta")
+        raise _CopiaNonValida(f"dimensione dell'intestazione non valida ({dimensione} byte): intestazione corrotta")
+    if atteso is not None and dimensione != atteso:
+        raise _CopiaNonValida(f"dimensione dichiarata ({dimensione} byte) diversa dalla posizione ({atteso} byte)")
+    seqid = struct.unpack(">Q", testa[16:24])[0]
     area = f.read(dimensione - LUKS2_TESTA)
     if len(area) < dimensione - LUKS2_TESTA:
-        raise ErrorePreparazione("LUKS2: area JSON troncata (immagine incompleta)")
+        raise _CopiaNonValida("area JSON troncata (immagine incompleta)")
+    algoritmo = testa[72:104].split(b"\x00", 1)[0].decode("ascii", "replace")
+    if algoritmo not in _HASH_LUKS:
+        raise _CopiaNonValida(f"algoritmo del checksum {algoritmo!r} non supportato")
+    h = hashlib.new(algoritmo)
+    h.update(testa[:448] + bytes(64) + testa[512:] + area)
+    if not hmac.compare_digest(h.digest(), testa[448:448 + h.digest_size]):
+        raise _CopiaNonValida("checksum dell'intestazione non valido (intestazione corrotta)")
     try:
         meta = json.loads(area.split(b"\x00", 1)[0].decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise ErrorePreparazione("LUKS2: l'area JSON dell'intestazione è corrotta (non è JSON valido)") from None
-    return _dict(meta, "JSON")
+        raise _CopiaNonValida("l'area JSON dell'intestazione è corrotta (non è JSON valido)") from None
+    if not isinstance(meta, dict):
+        raise _CopiaNonValida("il JSON dell'intestazione non è un oggetto (JSON incompleto o corrotto)")
+    return meta, seqid, dimensione
+
+
+def _c_e_secondaria_luks2(f: Finestra) -> bool:
+    """C'è una copia secondaria LUKS2 ("SKUL", versione 2, hdr_size = posizione) a una posizione standard?"""
+    for k in range(14, 23):
+        pos = 1 << k
+        f.seek(pos)
+        t = f.read(16)
+        if len(t) == 16 and t[:8] == b"SKUL\xba\xbe\x00\x02" and struct.unpack(">Q", t[8:16])[0] == pos:
+            f.seek(0)
+            return True
+    f.seek(0)
+    return False
+
+
+def leggi_intestazione_luks2(f: Finestra) -> tuple[dict, dict]:
+    """Il JSON dell'area di metadati LUKS2, scegliendo tra la copia primaria (offset 0) e la secondaria
+    (offset = hdr_size della primaria; firma "SKUL"). Usa quella valida (checksum compreso); se lo sono
+    entrambe, quella con seqid più alto (a parità, la primaria). Se la primaria è illeggibile cerca la
+    secondaria alle posizioni standard (16 KiB ... 4 MiB). Restituisce (JSON, informazioni sulle copie)."""
+    esiti: dict[str, tuple | str] = {}
+    try:
+        esiti["primaria"] = _leggi_copia_luks2(f, 0, b"LUKS\xba\xbe", None)
+        posizioni = [esiti["primaria"][2]]
+    except _CopiaNonValida as e:
+        esiti["primaria"] = str(e)
+        posizioni = [1 << k for k in range(14, 23)]
+    motivi = []
+    for pos in posizioni:
+        try:
+            esiti["secondaria"] = _leggi_copia_luks2(f, pos, b"SKUL\xba\xbe", pos)
+            break
+        except _CopiaNonValida as e:
+            motivi.append(f"a {pos} byte: {e}")
+    else:
+        utili = [m for m in motivi if "firma non trovata" not in m and "oltre la fine" not in m]
+        esiti["secondaria"] = "; ".join(utili) if utili else "non trovata (cercata alle posizioni standard da 16 KiB a 4 MiB)"
+    valide = {n: e for n, e in esiti.items() if isinstance(e, tuple)}
+    if not valide:
+        raise ErrorePreparazione("LUKS2: nessuna delle due intestazioni è valida (primaria: "
+                                 f"{esiti['primaria']}; secondaria: {esiti['secondaria']}): volume danneggiato")
+    usata = max(valide, key=lambda n: (valide[n][1], n == "primaria"))
+    info = {"usata": usata, "seqid": valide[usata][1]}
+    for nome, e in esiti.items():
+        info[nome] = f"valida (seqid {e[1]})" if isinstance(e, tuple) else f"corrotta o assente: {e}"
+    return valide[usata][0], info
 
 
 class CifrarioLuks:
@@ -434,7 +510,7 @@ def af_unisci(dati: bytes, lung: int, strisce: int, hash_: str) -> bytes:
     return x.to_bytes(lung, "big")
 
 
-def _deriva_chiave(kdf: dict, passphrase: bytes, lung: int) -> tuple[bytes, str]:
+def _deriva_chiave(kdf: dict, passphrase: bytes, lung: int, memoria_max_mib: int | None = None) -> tuple[bytes, str]:
     tipo = kdf.get("type")
     sale = _b64(kdf.get("salt"), "kdf.salt")
     if tipo == "pbkdf2":
@@ -446,10 +522,13 @@ def _deriva_chiave(kdf: dict, passphrase: bytes, lung: int) -> tuple[bytes, str]
         t, m, c = (_num(kdf.get(k), f"kdf.{k}") for k in ("time", "memory", "cpus"))
         if t < 1 or m < 8 or c < 1:
             raise ErrorePreparazione("LUKS2: parametri Argon2 non validi")
+        if memoria_max_mib is not None and m // 1024 > memoria_max_mib:
+            raise ErrorePreparazione(f"LUKS2: Argon2 richiede {m // 1024} MiB di memoria, oltre il limite "
+                                     f"--memoria-max-mib {memoria_max_mib}: non allocata (alzare il limite o usare una macchina con più RAM)")
         try:
             from argon2.low_level import Type, hash_secret_raw
         except ImportError as e:
-            raise ErrorePreparazione("la libreria Python argon2-cffi non è disponibile: lanciare lo script con `uv run`, "
+            raise ErroreDipendenza("la libreria Python argon2-cffi non è disponibile: lanciare lo script con `uv run`, "
                                      "che la installa (dipendenze PEP 723)") from e
         try:
             chiave = hash_secret_raw(passphrase, sale, t, m, c, lung, Type.ID if tipo == "argon2id" else Type.I)
@@ -508,9 +587,15 @@ def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
     try:
         import cryptography  # noqa: F401
     except ImportError as e:
-        raise ErrorePreparazione("la libreria Python cryptography non è disponibile: lanciare lo script con `uv run`, "
+        raise ErroreDipendenza("la libreria Python cryptography non è disponibile: lanciare lo script con `uv run`, "
                                  "che la installa (dipendenze PEP 723)") from e
-    meta = leggi_intestazione_luks2(f)
+    meta, info_testa = leggi_intestazione_luks2(f)
+    avvisi: list[str] = []
+    for nome in ("primaria", "secondaria"):
+        if info_testa[nome].startswith("corrotta"):
+            avvisi.append(f"intestazione LUKS2 {nome} {info_testa[nome]}; usata la {info_testa['usata']}")
+    if info_testa["usata"] == "secondaria" and info_testa["primaria"].startswith("valida"):
+        avvisi.append("intestazione LUKS2 secondaria più recente (seqid più alto) della primaria: usata la secondaria")
     config = meta.get("config") if isinstance(meta.get("config"), dict) else {}
     obbligatori = (config.get("requirements") or {}).get("mandatory") if isinstance(config.get("requirements"), dict) else None
     if obbligatori:
@@ -543,50 +628,79 @@ def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
                                      f"({disponibile} byte dopo l'inizio dei dati): immagine troncata")
     dimensione -= dimensione % dim_settore
     passphrase = segreto.valore().encode("utf-8")
+    memoria_max = getattr(args, "memoria_max_mib", None)
     provati: list[str] = []
+    saltati: list[str] = []
     master = None
     usato: dict = {}
-    for id_slot in sorted(keyslots, key=lambda k: (not k.isdigit(), int(k) if k.isdigit() else 0, k)):
+
+    def digest_del_slot(id_slot):
+        return [d for d in digests.values() if isinstance(d, dict) and id_slot in [str(x) for x in d.get("keyslots") or []]
+                and id_seg in [str(x) for x in d.get("segments") or []]]
+
+    def priorita(id_slot):
+        try:
+            return int(keyslots[id_slot].get("priority", 1))
+        except (TypeError, ValueError):
+            return 1
+
+    ordine = sorted(keyslots, key=lambda k: (not k.isdigit(), int(k) if k.isdigit() else 0, k))
+    ammessi = [k for k in ordine if isinstance(keyslots[k], dict) and keyslots[k].get("type") == "luks2" and digest_del_slot(k)]
+    normali = [k for k in ammessi if priorita(k) != 0]
+    ignorati = [k for k in ammessi if priorita(k) == 0]
+    if ignorati and normali:
+        avvisi.append(f"keyslot con priority 0 (ignore) non provati: {', '.join(ignorati)}")
+    elif ignorati:
+        avvisi.append(f"tutti i keyslot hanno priority 0 (ignore): provati comunque ({', '.join(ignorati)})")
+    da_provare = sorted(normali or ignorati, key=lambda k: -priorita(k))      # sorted è stabile: a parità, l'ordine per id
+    for id_slot in da_provare:
         slot = keyslots[id_slot]
-        if not isinstance(slot, dict) or slot.get("type") != "luks2":
+        try:
+            lung = _num(slot.get("key_size"), "keyslots.key_size")
+            af, area = _dict(slot.get("af"), "keyslots.af"), _dict(slot.get("area"), "keyslots.area")
+            if af.get("type") != "luks1":
+                raise ErrorePreparazione(f"LUKS2: splitter anti-forense {af.get('type')!r} non supportato")
+            strisce = _num(af.get("stripes"), "af.stripes")
+            hash_af = _hash_luks(af.get("hash"), "af.hash")
+            lung_area = _num(area.get("size"), "area.size")
+            if area.get("type") != "raw" or lung_area % 512 or lung_area < lung * strisce or lung < 1:
+                raise ErrorePreparazione(f"LUKS2: area del keyslot {id_slot} non valida o non supportata")
+            off_area = _num(area.get("offset"), "area.offset")
+            cifrario_area = area.get("encryption")
+            CifrarioLuks(cifrario_area, bytes(64 if "xts" in str(cifrario_area) else 32))   # cifrario ammesso? prima del KDF
+            chiave_area, kdf_usato = _deriva_chiave(_dict(slot.get("kdf"), "keyslots.kdf"), passphrase,
+                                                    _num(area.get("key_size"), "area.key_size"), memoria_max)
+            f.seek(off_area)
+            cifrata = f.read(lung_area)
+            if len(cifrata) < lung_area:
+                raise ErrorePreparazione(f"LUKS2: l'area del keyslot {id_slot} è oltre la fine dell'immagine (troncata?)")
+            dati = CifrarioLuks(cifrario_area, chiave_area).decifra(cifrata, 0, 512)
+            candidato = af_unisci(dati, lung, strisce, hash_af)
+            corretto = any(_digest_ok(d, candidato) for d in digest_del_slot(id_slot))
+        except ErroreDipendenza:
+            raise
+        except ErrorePreparazione as e:
+            motivo = str(e).removeprefix("LUKS2: ")
+            saltati.append(f"keyslot {id_slot}: {motivo}")
+            avvisi.append(f"keyslot {id_slot} saltato (non utilizzabile): {motivo}")
             continue
-        digest_slot = [d for d in digests.values() if isinstance(d, dict) and id_slot in [str(x) for x in d.get("keyslots") or []]
-                       and id_seg in [str(x) for x in d.get("segments") or []]]
-        if not digest_slot:
-            continue
-        lung = _num(slot.get("key_size"), "keyslots.key_size")
-        af, area = _dict(slot.get("af"), "keyslots.af"), _dict(slot.get("area"), "keyslots.area")
-        if af.get("type") != "luks1":
-            raise ErrorePreparazione(f"LUKS2: splitter anti-forense {af.get('type')!r} non supportato")
-        strisce = _num(af.get("stripes"), "af.stripes")
-        hash_af = _hash_luks(af.get("hash"), "af.hash")
-        lung_area = _num(area.get("size"), "area.size")
-        if area.get("type") != "raw" or lung_area % 512 or lung_area < lung * strisce or lung < 1:
-            raise ErrorePreparazione(f"LUKS2: area del keyslot {id_slot} non valida o non supportata")
-        off_area = _num(area.get("offset"), "area.offset")
-        cifrario_area = area.get("encryption")
-        chiave_area, kdf_usato = _deriva_chiave(_dict(slot.get("kdf"), "keyslots.kdf"), passphrase, _num(area.get("key_size"), "area.key_size"))
-        f.seek(off_area)
-        cifrata = f.read(lung_area)
-        if len(cifrata) < lung_area:
-            raise ErrorePreparazione(f"LUKS2: l'area del keyslot {id_slot} è oltre la fine dell'immagine (troncata?)")
-        dati = CifrarioLuks(cifrario_area, chiave_area).decifra(cifrata, 0, 512)
-        candidato = af_unisci(dati, lung, strisce, hash_af)
         provati.append(id_slot)
-        if any(_digest_ok(d, candidato) for d in digest_slot):
+        if corretto:
             master = candidato
             usato = {"keyslot": int(id_slot) if id_slot.isdigit() else id_slot, "kdf": kdf_usato, "cifrario_keyslot": cifrario_area}
             if kdf_usato != "pbkdf2":
                 usato["argon2_memoria_mib"] = _num(slot["kdf"].get("memory"), "kdf.memory") // 1024
             break
     if master is None:
+        dettaglio = f" (keyslot saltati: {'; '.join(saltati)})" if saltati else ""
         if provati:
-            raise ErrorePreparazione(f"LUKS2: passphrase errata (provati i keyslot {', '.join(provati)}, nessuno verificato dal digest)")
-        raise ErrorePreparazione("LUKS2: nessun keyslot utilizzabile per il segmento dati (keyslot assenti o di tipo non supportato)")
+            raise ErrorePreparazione(f"LUKS2: passphrase errata (provati i keyslot {', '.join(provati)}, nessuno verificato dal digest){dettaglio}")
+        raise ErrorePreparazione("LUKS2: nessun keyslot utilizzabile per il segmento dati (keyslot assenti o di tipo non supportato)" + dettaglio)
     lettore = LettoreLuks2(f, CifrarioLuks(specifica_seg, master), offset, dimensione, dim_settore, iv_tweak)
     del master
     extra = {"luks2": usato | {"cifrario_dati": specifica_seg, "sector_size": dim_settore, "iv_tweak": iv_tweak,
-                                "offset_dati_byte": offset}}
+                                "offset_dati_byte": offset,
+                                "intestazione": info_testa}, "avvisi": avvisi}
     return Lettore(lettore, dimensione, lettore.close), extra
 
 
@@ -718,6 +832,7 @@ def prepara(args) -> dict:
                 strumento = "qemu-img convert -f vdi -O raw"
             else:
                 lettore, extra = APRI[formato](f, segreto, args)
+                avvisi.extend(extra.pop("avvisi", []))
                 try:
                     dimensione = lettore.dimensione
                     sha_uscita = scrivi_raw(lettore, parte)
@@ -765,6 +880,7 @@ def costruisci_parser() -> argparse.ArgumentParser:
     ap.add_argument("--var-password", metavar="NOME", help="nome della variabile d'ambiente che contiene la password")
     ap.add_argument("--chiave-ripristino", action="store_true", help="BitLocker: la stringa è la chiave di ripristino")
     ap.add_argument("--volume-logico", help="LVM2: nome del volume logico da estrarre")
+    ap.add_argument("--memoria-max-mib", type=int, help="LUKS2: rifiuta, prima di allocarla, la memoria Argon2 oltre questo limite (MiB)")
     ap.add_argument("--registro", help="scrive anche il riepilogo JSON in questo file (non deve esistere)")
     return ap
 

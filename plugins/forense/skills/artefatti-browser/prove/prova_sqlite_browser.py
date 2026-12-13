@@ -91,6 +91,30 @@ def prova_wal_e_non_famiglia(td: Path) -> None:
     assert n >= 1, "doveva esserci un avviso sul WAL non vuoto"
 
 
+def prova_samsung_internet(td: Path) -> None:
+    """Samsung Internet (Chromium) su Android: app_sbrowser/Default, tipi "Samsung Internet ..."; anche la beta."""
+    base = td / "samsung"
+    for pacchetto in ("com.sec.android.app.sbrowser", "com.sec.android.app.sbrowser.beta"):
+        d = base / "data" / "data" / pacchetto / "app_sbrowser" / "Default"
+        d.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(d / "History")
+        c.execute("CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, visit_count INTEGER, "
+                  "typed_count INTEGER, last_visit_time INTEGER, hidden INTEGER DEFAULT 0)")
+        c.execute("INSERT INTO urls VALUES (1,'http://esempio.org/samsung','S',1,0,?,0)", (S.webkit(S.D(5)),))
+        c.commit()
+        c.close()
+    caso_dir = base / "caso"
+    casodb.apri(caso_dir, crea=True).chiudi()
+    rc, riep = lancia(caso_dir, base)
+    assert rc == 0, riep
+    con = casodb.apri(caso_dir).db
+    errori = [r[0] for r in con.execute("SELECT messaggio FROM errore WHERE livello='errore'")]
+    con.close()
+    assert all("visits" in e or "Visits" in e or "tabella" in e.lower() for e in errori), errori     # solo la tabella visits manca
+    assert riep["hit_per_tipo"].get("Samsung Internet Web History") == 2, riep
+    assert not any(k.startswith(("Chrome", "Edge")) for k in riep["hit_per_tipo"]), riep
+
+
 def prova_transizioni(td: Path) -> None:
     """Visite con tutti i qualificatori di transizione, una transizione sconosciuta, e uno Shortcut con
     transition NULL: copre transizione_testo in tutti i rami."""
@@ -315,6 +339,7 @@ def main() -> int:
 
         # prove mirate su rami particolari (WAL, transizioni, cifratura, schema recente, NAP da saltare)
         prova_wal_e_non_famiglia(td)
+        prova_samsung_internet(td)
         prova_transizioni(td)
         prova_cifratura_cookie(td)
         prova_addresses_e_nap(td)

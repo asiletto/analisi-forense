@@ -14,6 +14,8 @@ $FILE_NAME. Le date vengono da `fls -r -m` e hanno la precisione del secondo.
   (minuti su un volume grande: lanciare in background).
 - Con --bodyfile usa un elenco già fatto con `TZ=UTC fls -r -m / -o SETTORE IMMAGINE`
   (il prefisso '/' o 'C:/' viene tolto da solo). Il file deve riguardare la stessa partizione.
+- Su un volume APFS (sigla P<n>V<k>) `fls` gira con `-P apfs -B BLOCCO`; le date hanno la precisione del secondo
+  (i nanosecondi si leggono con `istat`). Con --bodyfile: `fls -r -m / -o SETTORE -P apfs -B BLOCCO IMMAGINE`.
 - Rilanciare non crea doppioni: le voci già presenti vengono saltate.
 """
 import argparse
@@ -52,7 +54,7 @@ def main() -> int:
         conteggi = {"file": 0, "cartella": 0, "ads": 0, "cancellati": 0, "orfani": 0}
 
         def righe():
-            for v in immagine.voci_da_bodyfile(bodyfile):
+            for v in immagine.voci_da_bodyfile(bodyfile, apfs=(part['file_system'] or '').upper() == 'APFS'):
                 es.conta_ingresso()
                 conteggi[v["tipo"]] += 1
                 if v["cancellato"]:

@@ -9,9 +9,10 @@
 Legge i database del profilo (sono SQLite, ammessi all'estrazione: non sono eseguibili) e
 produce un hit per record. Un file solo = un parser: lo stesso script gestisce History,
 Web Data, Cookies, Favicons, Top Sites, Shortcuts, Network Action Predictor, e distingue
-Chrome da Edge dal percorso. I file sono in Users/<utente>/AppData/Local/{Google/Chrome,
+Chrome da Edge (e da Samsung Internet) dal percorso. I file sono in Users/<utente>/AppData/Local/{Google/Chrome,
 Microsoft/Edge}/User Data/<profilo>/. Su Android (partizione /data) stanno in
-data/data/{com.android.chrome,com.chrome.beta,com.microsoft.emmx}/app_chrome/Default/.
+data/data/{com.android.chrome,com.chrome.beta,com.microsoft.emmx}/app_chrome/Default/ e, per Samsung Internet
+(Chromium, etichetta "Samsung Internet"), in data/data/com.sec.android.app.sbrowser[.beta]/app_sbrowser/Default/.
 
 Tipi prodotti (nomi dello strumento di riferimento), con prefisso "Chrome " o "Edge ":
   Web History          (urls)                  Web Visits         (visits + urls)
@@ -447,6 +448,8 @@ def famiglia_del_file(nome: str) -> str | None:
 
 def browser_del_percorso(percorso: Path) -> str:
     p = str(percorso).replace("\\", "/").lower()
+    if "/com.sec.android.app.sbrowser" in p:
+        return "Samsung Internet"
     if "/microsoft/edge/" in p or "/edge/user data/" in p or "/com.microsoft.emmx/" in p:
         return "Edge"
     return "Chrome"

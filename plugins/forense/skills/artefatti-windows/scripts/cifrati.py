@@ -51,7 +51,11 @@ file); `--verifica-schermo N` confronta con icat la testa di N file schermati. N
 Versione 1.2: lo schermo vale anche per i MEMBRI di archivi `.gz` registrati dal parser `archivi` (su un server Linux sono centinaia
 di migliaia: man page, changelog, dati di pacchetti). Prima ognuno apriva un `icat` sul gz e lo decomprimeva (~10 ms a membro, il
 grosso del tempo); ora il gz (fino a 16 MiB) si legge nella STESSA passata `img_cat`, se ne decomprime la testa in memoria e si scarta
-il membro se la testa non può dare riscontri. Gli altri membri (zip, tar, annidati) e ogni dubbio passano dal percorso di sempre.
+il membro se la testa non può dare riscontri. Gli altri membri (annidati) e ogni dubbio passano dal percorso di sempre.
+Versione 1.3: lo stesso vale per i membri di primo livello di archivi ZIP e TAR (su un server Ubuntu da 80 GB: 3 235 membri, ~150 s su 211):
+l'archivio (fino a 32 MiB) si legge nella stessa passata, se ne apre l'indice in memoria (zipfile/tarfile su BytesIO) e di ogni membro si
+decomprime la testa; i membri cifrati di uno ZIP (che con icat danno un errore di lettura registrato), i nomi non univoci, gli archivi
+illeggibili o troncati restano da esaminare come prima.
 
 Date: tutte dal file system (UTC, secondi, da fls). Nessuna fonte in ora locale.
 Limiti: archivi oltre `--limite-contenitore` MiB si guardano solo nei primi MiB; ZIP con descrittore di dati
@@ -71,8 +75,10 @@ import struct
 import subprocess
 import sys
 import time
+import tarfile
 import tomllib
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -84,7 +90,7 @@ import tempo                      # noqa: E402
 import casodb                     # noqa: E402
 from casodb import Campo         # noqa: E402
 
-VERSIONE = "1.2"
+VERSIONE = "1.3"
 UTC = " Date/Time - UTC (yyyy-mm-dd)"
 T_ENC, T_TOOL = "Encrypted Files", "Encryption / Anti-forensics Tools"
 TABELLA_PREDEFINITA = Path(__file__).resolve().parents[1] / "dati" / "strumenti-cifratura.toml"
@@ -361,8 +367,10 @@ def immagine_tipo(t: bytes):
 # (file compresso dal file system, porzioni mancanti, dimensione discorde, record MFT illeggibile, strumenti assenti) significa "esaminare come prima", mai "scartare".
 
 SOGLIA_SCHERMO = 10000            # sotto questo numero di candidati l'apertura di fiwalk costa più dell'icat file per file
-VERSIONE_SCHERMO = 2
+VERSIONE_SCHERMO = 3
 LIMITE_GZ_SCHERMO = 16 << 20       # un gz più grande di così non si legge nella passata (il suo membro si esamina come prima)
+LIMITE_ARCH_SCHERMO = 32 << 20     # idem per ZIP e TAR (si leggono interi: l'indice dello ZIP sta in fondo)
+FORMATI_SCHERMO = ("gzip", "zip", "tar")
 BLOCCO_SCHERMO = 16 << 20           # byte letti da img_cat alla volta
 NS_DFXML = "{http://www.forensicswiki.org/wiki/Category:Digital_Forensics_XML}"
 FIRME_KEEPASS = (bytes.fromhex("03d9a29a67fb4bb5"), bytes.fromhex("03d9a29a65fb4bb5"))
@@ -492,12 +500,12 @@ def _registra_oggetto(el, ntfs: bool, inodi: set[int], mappa: dict) -> None:
 
 class _Testa:
     """La testa di un file da leggere dal volume. Di un dato residente (NTFS) si legge il record MFT intero (`tamp` byte)."""
-    __slots__ = ("sid", "est", "dim", "lungh", "tamp", "residente", "mancano", "buf", "riempi", "membro", "voce_mft")
+    __slots__ = ("sid", "est", "dim", "lungh", "tamp", "residente", "mancano", "buf", "riempi", "membri", "formato", "voce_mft")
 
     def __init__(self, sid, est, dim, lungh):
         self.sid, self.est, self.dim, self.lungh = sid, est, dim, lungh
-        self.membro = False         # True: `buf` è un file .gz intero, `est` e `dim` sono del suo (unico) membro
-        self.voce_mft = None
+        self.formato = self.voce_mft = None
+        self.membri: list[dict] | None = None      # non None: `buf` è un archivio intero (gz, zip, tar) e questi sono i suoi membri da decidere
         self.tamp = lungh
         self.residente = False
         self.mancano = 0
@@ -604,8 +612,70 @@ def testa_membro_gz(gz: bytes, est: str | None, dim: int, args) -> bytes | None:
         return None
 
 
+def _testa_zip(zf: zipfile.ZipFile, zi, est: str | None, dim: int, args, cap: int) -> bytes | None:
+    if zi.flag_bits & 1:
+        return None                                    # membro cifrato: con icat dà un errore di lettura, che resta registrato
+    with zf.open(zi) as fp:
+        testa = fp.read(testa_richiesta(est, dim, args))
+        letti = len(testa)
+        while letti <= cap:                            # come la lettura vera (`archivio._leggi_flusso`): fino in fondo, così un CRC errato dà lo stesso errore
+            blocco = fp.read(1 << 20)
+            if not blocco:
+                break
+            letti += len(blocco)
+    return testa
+
+
+def _testa_tar(tf: tarfile.TarFile, ti, est: str | None, dim: int, args, cap: int) -> bytes | None:
+    fp = tf.extractfile(ti)
+    if fp is None:
+        return None
+    with fp:
+        testa = fp.read(min(cap, testa_richiesta(est, dim, args)))
+        resto = cap - len(testa)                       # come la lettura vera: `read(cap)`; un tar troncato dà lo stesso errore
+        while resto > 0:
+            blocco = fp.read(min(resto, 1 << 20))
+            if not blocco:
+                break
+            resto -= len(blocco)
+    return testa
+
+
+def teste_membri_archivio(dati: bytes, formato: str, membri: list[dict], args) -> dict[int, bytes | None]:
+    """La testa (quella che serve a decidere) di ciascun membro di primo livello dell'archivio `dati` (gzip, zip o tar), in memoria.
+    sorgente_id -> testa; None (o assente) = non si sa: il membro si esamina come prima (membro cifrato, nome non trovato,
+    archivio illeggibile o troncato, qualunque eccezione)."""
+    cap = fc.archivio.Limiti().membro_max
+    esiti: dict[int, bytes | None] = {}
+    if formato == "gzip":
+        for m in membri:
+            esiti[m["sorgente_id"]] = testa_membro_gz(dati, m["estensione"], m["dimensione"], args)
+        return esiti
+    try:
+        if formato == "zip":
+            apri = zipfile.ZipFile(io.BytesIO(dati))
+            voci = {}
+            for zi in apri.infolist():                 # come `archivio.estrai_uno`: la prima voce con quel nome che non sia una cartella
+                if not zi.is_dir():
+                    voci.setdefault(zi.filename, zi)
+        else:
+            apri = tarfile.open(fileobj=io.BytesIO(dati), mode="r:")
+            voci = {ti.name: ti for ti in apri.getmembers()}       # come `getmember`: vale l'ultima voce con quel nome
+    except Exception:
+        return {}
+    with apri:
+        for m in membri:
+            voce = voci.get(m["membro_nome"])
+            try:
+                esiti[m["sorgente_id"]] = None if voce is None else (_testa_zip if formato == "zip" else _testa_tar)(
+                    apri, voce, m["estensione"], m["dimensione"], args, cap)
+            except Exception:                          # voce corrotta, troncata, con metodo non supportato: come prima
+                esiti[m["sorgente_id"]] = None
+    return esiti
+
+
 def schermo_del_volume(args, caso, part, righe: list[dict], membri: list[dict] | None = None) -> set[int] | None:
-    """Gli `sorgente_id` dei file (tra `righe`) e dei membri .gz (tra `membri`) la cui testa non può dare riscontri.
+    """Gli `sorgente_id` dei file (tra `righe`) e dei membri di gz, zip e tar (tra `membri`) la cui testa non può dare riscontri.
     None se lo schermo non è possibile."""
     ntfs = (part["file_system"] or "").upper().startswith("NTFS")
     offset = part["settore_inizio"] * 512
@@ -627,32 +697,43 @@ def schermo_del_volume(args, caso, part, righe: list[dict], membri: list[dict] |
             teste.append(pz[0])
             pezzi += [(a, b, d, pz[0]) for a, b, d in pz[1]]
     n_membri = 0
-    for m in membri:                                 # membro di un .gz: si legge il gz intero, se ne decomprime la testa
-        radice = {"sorgente_id": m["sorgente_id"], "estensione": m["estensione"], "dimensione": m["radice_dimensione"]}
-        voce = mappa.get(m["radice_voce"])
-        pz = pezzi_della_testa(radice, voce, offset, ntfs, args, None, lungh=m["radice_dimensione"]) if voce else None
-        if pz and not pz[0].residente:
+    radici: dict[int, _Testa] = {}
+    for m in membri:                                 # membri di un archivio: si legge l'archivio intero (una sola volta), se ne ricava la testa dei membri
+        t = radici.get(m["radice_voce"])
+        if t is None:
+            radice = {"sorgente_id": m["radice_id"], "estensione": m["radice_estensione"], "dimensione": m["radice_dimensione"]}
+            voce = mappa.get(m["radice_voce"])
+            pz = pezzi_della_testa(radice, voce, offset, ntfs, args, None, lungh=m["radice_dimensione"]) if voce else None
+            if not pz or pz[0].residente:
+                continue
             t = pz[0]
-            t.membro, t.est, t.dim, t.voce_mft = True, m["estensione"], m["dimensione"], m["radice_voce_mft"]
+            t.membri, t.formato, t.voce_mft = [], m["formato"], m["radice_voce_mft"]
+            radici[m["radice_voce"]] = t
             teste.append(t)
             pezzi += [(a, b, d, t) for a, b, d in pz[1]]
-            n_membri += 1
+        t.membri.append(m)
+        n_membri += 1
     esclusi: set[int] = set()
-    n_verifica = min(getattr(args, "verifica_schermo", 0), len(teste))
-    campione = {t.sid for t in random.Random(0).sample(teste, n_verifica)} if n_verifica else set()
-    teste_campione: dict[int, tuple[bytes, _Testa]] = {}
+    unita = [t.sid for t in teste if t.membri is None] + [m["sorgente_id"] for t in teste if t.membri for m in t.membri]
+    n_verifica = min(getattr(args, "verifica_schermo", 0), len(unita))
+    campione = set(random.Random(0).sample(unita, n_verifica)) if n_verifica else set()
+    teste_campione: dict[int, tuple[bytes, _Testa, dict | None]] = {}
 
-    def decidi(t: _Testa, testa: bytes | None) -> None:
-        if t.membro:
-            testa = testa_membro_gz(testa, t.est, t.dim, args)   # gz intero -> testa del membro
-        elif t.residente:
-            testa = dato_residente(testa, t.dim)           # record MFT -> contenuto del file
+    def vaglia(sid: int, testa: bytes | None, t: _Testa, est, dim, membro: dict | None) -> None:
         if testa is None:
-            return                                         # record illeggibile: il file resta da esaminare
-        if t.sid in campione:
-            teste_campione[t.sid] = (testa, t)
-        if not possibile(testa, t.est, t.dim, args):
-            esclusi.add(t.sid)
+            return                                         # non si sa (record, archivio o membro illeggibile o cifrato): resta da esaminare
+        if sid in campione:
+            teste_campione[sid] = (testa, t, membro)
+        if not possibile(testa, est, dim, args):
+            esclusi.add(sid)
+
+    def decidi(t: _Testa, dati: bytes) -> None:
+        if t.membri is not None:                           # archivio intero -> testa di ciascun membro
+            esiti = teste_membri_archivio(dati, t.formato, t.membri, args)
+            for m in t.membri:
+                vaglia(m["sorgente_id"], esiti.get(m["sorgente_id"]), t, m["estensione"], m["dimensione"], m)
+        else:
+            vaglia(t.sid, dato_residente(dati, t.dim) if t.residente else dati, t, t.est, t.dim, None)
 
     for t in teste:                                  # teste fatte solo di riempimento: nessuna lettura dall'immagine
         if t.mancano == 0:
@@ -664,11 +745,11 @@ def schermo_del_volume(args, caso, part, righe: list[dict], membri: list[dict] |
     discordi, diverse, esempi = 0, 0, []
     if teste_campione:                               # controllo: lo schermo non deve scartare ciò che icat farebbe passare
         by_sid = {r["sorgente_id"]: r for r in righe + membri}
-        for sid, (testa, t) in teste_campione.items():
+        for sid, (testa, t, m) in teste_campione.items():
             try:
-                if t.membro:
+                if m is not None:
                     with fc.Lettore(caso.percorso_immagine(), part["settore_inizio"], t.voce_mft) as f:
-                        da_icat = testa_membro_gz(f.leggi(LIMITE_GZ_SCHERMO + 1), t.est, t.dim, args)
+                        da_icat = teste_membri_archivio(f.leggi(LIMITE_ARCH_SCHERMO + 1), t.formato, [m], args).get(sid)
                 else:
                     with fc.Lettore(caso.percorso_immagine(), part["settore_inizio"], by_sid[sid]["voce_mft"]) as f:
                         da_icat = f.leggi(t.lungh)
@@ -677,12 +758,13 @@ def schermo_del_volume(args, caso, part, righe: list[dict], membri: list[dict] |
             if da_icat == testa:
                 continue
             diverse += 1                             # es. NTFS con dimensione inizializzata minore: icat dà zeri, il volume dati vecchi
-            if da_icat is None or (possibile(da_icat, t.est, t.dim, args) and not possibile(testa, t.est, t.dim, args)):
+            est, dim = (m["estensione"], m["dimensione"]) if m is not None else (t.est, t.dim)
+            if da_icat is None or (possibile(da_icat, est, dim, args) and not possibile(testa, est, dim, args)):
                 discordi += 1
                 esempi.append(by_sid[sid]["percorso"])
                 esclusi.discard(sid)
     _STATO_SCHERMO.update(controllati=len(teste_campione), discordi=discordi, diverse=diverse)
-    print(f"  schermo: {len(righe)} candidati e {len(membri)} membri gz, {len(teste)} con testa dal volume ({n_membri} membri), {len(esclusi)} scartati senza icat, "
+    print(f"  schermo: {len(righe)} candidati e {len(membri)} membri di archivi, {len(teste)} letture dal volume ({n_membri} membri), {len(esclusi)} scartati senza icat, "
           f"{letti >> 20} MiB letti in una passata, {time.monotonic() - t0:.0f} s"
           + (f"; controllo su {len(teste_campione)} teste: {discordi} discordanti, {diverse} con byte diversi" if teste_campione else ""), file=sys.stderr)
     for e in esempi[:5]:
@@ -693,22 +775,34 @@ def schermo_del_volume(args, caso, part, righe: list[dict], membri: list[dict] |
 def chiave_schermo(args, caso, part, righe: list[dict], membri: list[dict]) -> str:
     img = Path(caso.percorso_immagine())
     dati = [VERSIONE_SCHERMO, str(img), img.stat().st_size if img.exists() else 0, part["settore_inizio"], len(righe),
-            sum(r["sorgente_id"] for r in righe), len(membri), sum(m["sorgente_id"] for m in membri), bool(args.senza_entropia), args.dimensione_max]
+            sum(r["sorgente_id"] for r in righe), len(membri), sum(m["sorgente_id"] for m in membri), bool(args.senza_entropia), args.dimensione_max, LIMITE_GZ_SCHERMO, LIMITE_ARCH_SCHERMO]
     return hashlib.sha256(json.dumps(dati).encode()).hexdigest()
 
 
-def membri_gz(caso, part, per, args, recuperati: set[int] = frozenset()) -> list[dict]:
-    """I membri di file .gz del volume (registrati da `archivi`) che `cifrati` esaminerebbe: stessa selezione di `flusso.righe_membri`
-    (dimensione, ambito), ma solo di primo livello, con il gz in una sola porzione di file system e non oltre `LIMITE_GZ_SCHERMO`."""
-    sql = ("SELECT m.sorgente_id, m.percorso, m.estensione, m.dimensione, m.cancellato, r.voce AS radice_voce, "
-           "r.voce_mft AS radice_voce_mft, r.dimensione AS radice_dimensione FROM sorgente m JOIN sorgente r ON r.sorgente_id = m.padre_id "
+def membri_archivio(caso, part, per, args, recuperati: set[int] = frozenset()) -> list[dict]:
+    """I membri di archivi gz, zip e tar del volume (registrati da `archivi`) che `cifrati` esaminerebbe: stessa selezione di
+    `flusso.righe_membri` (dimensione, ambito), ma solo di primo livello, con l'archivio in una sola porzione di file system, non
+    cancellato con inode riassegnato e non oltre il limite di lettura (`LIMITE_GZ_SCHERMO`, `LIMITE_ARCH_SCHERMO`). Le radici con la mappa dei
+    blocchi di un recupero ext (`recuperati`) restano fuori: si leggono dalla mappa, non da fiwalk."""
+    attr = "(SELECT valore FROM sorgente_attributo WHERE sorgente_id = m.sorgente_id AND nome = '%s' ORDER BY rowid DESC LIMIT 1)"
+    sql = ("SELECT m.sorgente_id, m.percorso, m.nome, m.estensione, m.dimensione, m.cancellato, r.sorgente_id AS radice_id, "
+           "r.voce AS radice_voce, r.voce_mft AS radice_voce_mft, r.dimensione AS radice_dimensione, r.estensione AS radice_estensione, "
+           f"{attr % 'formato'} AS formato, {attr % 'membro_nome'} AS membro_nome "
+           "FROM sorgente m JOIN sorgente r ON r.sorgente_id = m.padre_id "
            "WHERE m.tipo = 'membro_archivio' AND m.dimensione >= 16 AND m.dimensione <= ? AND m.copia_shadow IS NULL "
            "AND r.tipo = 'file' AND r.padre_id = ? AND r.copia_shadow IS NULL AND r.voce IS NOT NULL AND r.voce_mft IS NOT NULL "
-           "AND r.dimensione > 0 AND r.dimensione <= ? AND (SELECT valore FROM sorgente_attributo WHERE sorgente_id = m.sorgente_id "
-           "AND nome = 'formato' ORDER BY rowid DESC LIMIT 1) = 'gzip'")
-    sql = sql.replace("r.voce AS radice_voce,", "r.voce AS radice_voce, r.sorgente_id AS radice_id,")
-    return [dict(m) for m in caso.db.execute(sql, (args.dimensione_max, part["sorgente_id"], LIMITE_GZ_SCHERMO))
-            if m["radice_id"] not in recuperati and fc.nel_perimetro(m["percorso"], m["cancellato"], per)]
+           "AND r.cancellato <= 1 AND r.dimensione > 0 AND r.dimensione <= ?")
+    scelti = []
+    for m in caso.db.execute(sql, (args.dimensione_max, part["sorgente_id"], LIMITE_ARCH_SCHERMO)):
+        if m["formato"] not in FORMATI_SCHERMO or m["radice_id"] in recuperati:
+            continue
+        if m["formato"] == "gzip" and m["radice_dimensione"] > LIMITE_GZ_SCHERMO:
+            continue
+        if fc.nel_perimetro(m["percorso"], m["cancellato"], per):
+            d = dict(m)
+            d["membro_nome"] = d["membro_nome"] or d["nome"]       # come `flusso._catena_membro`
+            scelti.append(d)
+    return scelti
 
 
 def prepara_schermo(args) -> frozenset[int]:
@@ -735,7 +829,7 @@ def prepara_schermo(args) -> frozenset[int]:
                 continue
             if (not r["cancellato"] or per.cancellati) and fc.nel_perimetro(r["percorso"], r["cancellato"], per):
                 righe.append(dict(r))
-        membri = membri_gz(caso, part, per, args, recuperati)
+        membri = membri_archivio(caso, part, per, args, recuperati)
         if len(righe) + len(membri) < getattr(args, "soglia_schermo", SOGLIA_SCHERMO):
             return frozenset()
         cache = caso.cartella_log / f"cifrati-{args.ambito or part['sigla']}.schermo.json"

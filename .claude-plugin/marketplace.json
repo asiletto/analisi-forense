@@ -1,6 +1,6 @@
 {
   "name": "skill-forensi",
-  "description": "Skill per Claude Code per l'analisi forense digitale con strumenti liberi: elaborazione di dischi Windows e Linux e di dump di RAM in un database del caso, parser degli artefatti, timeline, collaudo.",
+  "description": "Skill per Claude Code per l'analisi forense digitale con strumenti liberi: elaborazione di dischi Windows, Linux e macOS, telefoni Android e dump di RAM in un database del caso, parser degli artefatti, timeline, collaudo.",
   "owner": {
     "name": "Alessandro Siletto"
   },
@@ -8,7 +8,7 @@
     {
       "name": "forense",
       "source": "./plugins/forense",
-      "description": "Elabora l'immagine di un disco Windows o Linux (The Sleuth Kit) e i dump di RAM (Volatility 3) con script Python: database SQLite del caso, parser degli artefatti, timeline unificata, ricerca, collaudo contro uno strumento di riferimento."
+      "description": "Elabora l'immagine di un disco Windows, Linux o macOS (The Sleuth Kit), un'acquisizione Android e i dump di RAM (Volatility 3) con script Python: database SQLite del caso, parser degli artefatti, timeline unificata, ricerca, collaudo contro uno strumento di riferimento."
     }
   ]
 }

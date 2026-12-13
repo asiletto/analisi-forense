@@ -15,6 +15,8 @@
   convertire in UTC le fonti in ora locale. Si può aggiungere dopo, rilanciando con --fuso.
 - Un contenitore o volume che Sleuth Kit non legge (QCOW2, VDI, LUKS, BitLocker, LVM2) è riconosciuto dalla
   firma: il caso non si crea e il messaggio riporta il comando esatto di `prepara-immagine.py` che produce il raw.
+- Un contenitore APFS (macOS: partizione GPT Apple APFS o volume nudo con magic NXSB) è elencato con `pstat`: ogni volume
+  diventa una partizione P<n>V<k> (es. P2V1 Macintosh HD, P2V2 Data) e il volume Data è il principale.
 - Rilanciato su un caso esistente aggiorna ciò che manca senza duplicare nulla.
 """
 import argparse
@@ -77,6 +79,39 @@ def comando_prepara(formato: str, percorso: Path, cartella: Path, partizione=Non
     return f"uv run {script} --immagine {percorso} --uscita {uscita}{posizione}{extra}"
 
 
+def aggiungi_volumi_apfs(caso, es, img, p, sorgente_contenitore: int, migliore: dict) -> list[str]:
+    """Registra come `partizione` ogni volume del contenitore APFS `p` (sigla P<n>V<k>, es. P2V1 Macintosh HD, P2V2 Data).
+
+    Il blocco del volume (da dare a `-B`) sta nell'attributo `apfs_blocco` della sorgente del volume: `caso.partizione()`
+    lo trasforma in `immagine.SettoreApfs`. Il volume `Data` (utenti) è il candidato a partizione principale;
+    un volume cifrato non lo è mai (avviso). Restituisce le sigle dei volumi."""
+    pool = img.volumi_apfs(p.settore_inizio)
+    volumi = pool["volumi"]
+    scelto = immagine.volume_dati_apfs(volumi)
+    sigle = []
+    for k, v in enumerate(volumi, 1):
+        sigla = f"{p.sigla}V{k}"
+        sigle.append(sigla)
+        ruolo = v["ruolo"] or ""
+        vsid = caso.aggiungi_sorgente("partizione", None, padre_id=sorgente_contenitore, nome=sigla,
+                                      dimensione=p.n_settori * p.byte_settore)
+        for nome, valore in (("apfs_blocco", v["blocco"]), ("apfs_ruolo", ruolo), ("apfs_uuid", v["uuid"]),
+                             ("apfs_cifrato", int(v["cifrato"]))):
+            caso.attributo_sorgente(vsid, nome, valore)
+        caso.db.execute(
+            "INSERT INTO partizione(sorgente_id, sigla, settore_inizio, n_settori, byte_settore, descrizione, "
+            "file_system, etichetta, seriale, byte_cluster) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (vsid, sigla, p.settore_inizio, p.n_settori, p.byte_settore,
+             f"APFS volume {v['nome']} ({ruolo})" + (" [cifrato: non elaborabile]" if v["cifrato"] else ""),
+             "APFS", v["nome"], v["uuid"], pool.get("dimensione_blocco")))
+        if v["cifrato"]:
+            es.avviso(f"{sigla}: volume APFS cifrato ({v['nome']}), non elaborabile senza sbloccarlo; "
+                      f"The Sleuth Kit non lo apre senza chiave")
+        elif k - 1 == scelto and p.n_settori > migliore.get(1, (0, ""))[0]:
+            migliore[1] = (p.n_settori, sigla)
+    return sigle
+
+
 def motivo_stop(img, percorso: Path, cartella: Path) -> str | None:
     """Messaggio di stop se l'immagine è un contenitore o volume che TSK non decodifica, altrimenti None."""
     formato = img.formato_volume(0)
@@ -96,7 +131,7 @@ def main() -> int:
     ap.add_argument("--fuso", help="fuso della macchina esaminata: 'Europe/Rome', 'W. Europe Standard Time', '+01:00'")
     ap.add_argument("--sha256", help="SHA-256 dell'immagine già noto (file unico)")
     ap.add_argument("--calcola-hash", action="store_true", help="calcola lo SHA-256 di ogni file dell'immagine")
-    ap.add_argument("--principale", help="sigla della partizione principale (predefinita: la NTFS più grande)")
+    ap.add_argument("--principale", help="sigla della partizione principale (predefinita: la NTFS più grande; per macOS il volume Data del contenitore APFS)")
     args = ap.parse_args()
 
     cartella = Path(args.caso).expanduser().resolve()
@@ -162,6 +197,9 @@ def main() -> int:
                     for p in partizioni:
                         fs = img.file_system(p.settore_inizio) or {}
                         formato = img.formato_volume(p.settore_inizio, p.byte_settore)
+                        apfs = not formato and not fs and img.e_contenitore_apfs(p.settore_inizio, p.byte_settore)
+                        if apfs:        # contenitore APFS (macOS): i file stanno nei suoi volumi, P<n>V<k>
+                            fs = {"file_system": "APFS (contenitore)"}
                         descrizione = p.descrizione
                         if formato:     # cifrata o LVM: si elenca, ma non è elaborabile così
                             descrizione = f"{p.descrizione} [{formato}: da preparare]".strip()
@@ -177,11 +215,16 @@ def main() -> int:
                             (sid, p.sigla, p.settore_inizio, p.n_settori, p.byte_settore, descrizione,
                              fs.get("file_system"), fs.get("etichetta"), fs.get("seriale"),
                              int(fs["byte_cluster"]) if fs.get("byte_cluster") else None)).lastrowid
-                        tipo_fs = "" if formato else (fs.get("file_system") or "").upper()
+                        tipo_fs = "" if formato or apfs else (fs.get("file_system") or "").upper()
                         priorita = (0 if tipo_fs.startswith("NTFS") else 1 if tipo_fs.startswith("EXT")
                                     else 2 if tipo_fs and len(partizioni) == 1 else None)
                         if priorita is not None and p.n_settori > migliore.get(priorita, (0, ""))[0]:
                             migliore[priorita] = (p.n_settori, p.sigla)
+                        if apfs:
+                            try:
+                                aggiungi_volumi_apfs(caso, es, img, p, sid, migliore)
+                            except Exception as e:
+                                es.errore(f"volumi APFS di {p.sigla} non letti (pstat)", eccezione=e)
                         if tipo_fs.startswith("NTFS"):
                             try:
                                 for c in img.copie_shadow(p.settore_inizio, p.byte_settore):

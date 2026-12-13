@@ -1,7 +1,7 @@
 {
   "name": "forense",
   "version": "0.1.0",
-  "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows o Linux e i dump di RAM in un database SQLite del caso (file system, artefatti, memoria, timeline) e lo interroga. In italiano.",
+  "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows, Linux o macOS, di un telefono Android e i dump di RAM in un database SQLite del caso (file system, artefatti, memoria, timeline) e lo interroga. In italiano.",
   "author": {
     "name": "Alessandro Siletto"
   },
@@ -16,7 +16,10 @@
     "sqlite",
     "italiano",
     "ram",
-    "volatility"
+    "volatility",
+    "android",
+    "macos",
+    "apfs"
   ],
   "repository": "https://github.com/asiletto/analisi-forense"
 }

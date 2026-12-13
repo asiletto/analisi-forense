@@ -7,6 +7,8 @@
 - `leggi(con, tabella, colonne, ...)`: SELECT che usa solo le colonne che esistono davvero (PRAGMA table_info):
   le assenti valgono NULL. Nessuna colonna fissa nel SQL: gli schemi cambiano da una versione di Android all'altra.
 - `ms(n)`, `secondi(n)`: tempo Unix (millisecondi / secondi) verso `tempo.Istante` UTC.
+- `tipo_da_firma(testa)`: tipo MIME dai primi byte di un file (immagini, audio, video, PDF, vCard, eseguibili...),
+  per gli allegati letti in flusso: il contenuto non si conserva, solo il tipo e gli hash.
 - `decodifica_abx(dati)`, `leggi_xml(percorso)`: XML di Android in formato testo o ABX binario ("ABX\\0", dal
   12 in poi: packages.xml, settings_*.xml, ...), restituiti come `xml.etree.ElementTree.Element`.
 
@@ -145,6 +147,45 @@ def si_no(valore: Any) -> str | None:
     if n is None:
         return None
     return "sì" if n else "no"
+
+
+# ------------------------------------------------------------------ tipo dalla firma
+
+_FIRME = (
+    (b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"), (b"%PDF-", "application/pdf"), (b"#!AMR", "audio/amr"), (b"OggS", "audio/ogg"),
+    (b"ID3", "audio/mpeg"), (b"\xff\xfb", "audio/mpeg"), (b"\xff\xf3", "audio/mpeg"),
+    (b"\x1aE\xdf\xa3", "video/webm"), (b"PK\x03\x04", "application/zip"), (b"\x7fELF", "application/x-elf"),
+    (b"dex\n", "application/x-dex"), (b"MZ", "application/x-dosexec"), (b"BEGIN:VCARD", "text/x-vcard"),
+    (b"BEGIN:VCALENDAR", "text/x-vcalendar"),
+)
+
+
+def tipo_da_firma(testa: bytes) -> str | None:
+    """Il tipo MIME dedotto dai primi byte del file (None se non riconosciuto). Il testo semplice vale text/plain."""
+    t = bytes(testa[:64])
+    for firma, mime in _FIRME:
+        if t.startswith(firma):
+            return mime
+    if t[:4] == b"RIFF" and t[8:12] == b"WEBP":
+        return "image/webp"
+    if t[:4] == b"RIFF" and t[8:12] == b"WAVE":
+        return "audio/wav"
+    if t[4:8] == b"ftyp":
+        marca = t[8:12]
+        if marca[:2] == b"3g":
+            return "video/3gpp"
+        if marca in (b"heic", b"heix", b"mif1", b"msf1", b"hevc"):
+            return "image/heic"
+        if marca == b"M4A ":
+            return "audio/mp4"
+        return "video/mp4"
+    if t.lstrip()[:5].lower() == b"<smil":
+        return "application/smil"
+    if t and not any(c < 32 and c not in (9, 10, 13) or c == 127 for c in t) \
+            and len(t.decode("utf-8", errors="ignore").encode("utf-8")) >= len(t) - 3:      # UTF-8 (anche troncato)
+        return "text/plain"
+    return None
 
 
 # ------------------------------------------------------------------ XML testo o ABX

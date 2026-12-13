@@ -10,22 +10,24 @@ Il repository è un *marketplace* di plugin con un plugin solo, **`forense`**. I
 
 ## Che cosa contiene
 
-Dieci skill. Elaborano e costruiscono il caso (dischi Windows e Linux, dump di RAM, telefoni Android) e ne spiegano gli artefatti e il metodo.
+Dodici skill. Elaborano e costruiscono il caso (dischi Windows, Linux e macOS, dump di RAM, telefoni Android) e ne spiegano gli artefatti e il metodo.
 
 | Skill | A che serve |
 |---|---|
 | `/forense:elabora-disco-windows` | **L'orchestratore.** Dall'immagine al database del caso: partizioni, copie shadow, elenco completo del file system con date e file cancellati, estrazione controllata dei soli file di sistema, lancio di tutti i parser, timeline unificata, ricerca a testo pieno, deduplica, collaudo contro lo strumento di riferimento. Il motore è **generico**: elabora anche i dischi Linux |
 | `/forense:elabora-disco-linux` | **Disco Linux (ext2/3/4).** Guida all'elaborazione di un'immagine Linux con lo stesso motore: scelta della partizione radice, fuso dalla configurazione, parser degli artefatti Linux; XFS/Btrfs/LVM/LUKS vanno convertiti prima |
+| `/forense:elabora-disco-macos` | **Disco macOS (APFS).** Riconosce il contenitore APFS (partizione GPT o volume nudo), elenca i volumi con `pstat` e li elabora con lo stesso motore (`-P apfs -B`); il volume Data è il principale. Niente FileVault, niente carving |
+| `/forense:artefatti-macos` | **6 parser** macOS: versione del sistema e nome del computer, account locali (mai hash), cronologie zsh/bash, LaunchAgents/LaunchDaemons, app installate, reti Wi-Fi conosciute (mai password) |
 | `/forense:artefatti-linux` | **10 parser** Linux: account e gruppi, journal di systemd, cronologie della shell, accessi utmp/wtmp/btmp, cron, persistenza/avvio (unità systemd, `*.wants`, autostart, `rc.local`, `ld.so.preload`), pacchetti dpkg/apt, rete e identità del sistema, cestino e file recenti, **file cancellati su ext3/4** recuperati con nome e contenuto dalle copie vecchie di inode e cartelle nel journal |
 | `/forense:artefatti-windows` | **22 parser** degli artefatti di Windows: registro (sistema, programmi, persistenza, utente, shellbag, PCA), eventi, Prefetch, LNK e jump list, attività pianificate, USN/$LogFile/$MFT, SRUM, Amcache, Cestino, SetupAPI (USB), documenti, media, file cifrati/strumenti anti-forensi |
 | `/forense:artefatti-browser` | **5 parser** per Chrome ed Edge (Chromium) e per **Firefox e Tor Browser**: cronologia, visite, download, ricerche, cookie, autofill, favicon, top sites; cache, Local Storage, Sync Data, IndexedDB, sessioni; WebCache ESE di Edge/IE; **decifratura delle password** salvate (catena DPAPI); di Firefox anche segnalibri, moduli, accessi salvati (senza credenziali) e sessioni con le schede aperte e chiuse |
 | `/forense:recupero-da-flusso` | **Carving** per firma da spazio non allocato, pagefile/swapfile/hiberfil e slack: immagini, video, audio, archivi, PDF, RTF, PSD — replica gli hit `hit_type=1` dello strumento di riferimento; ogni riscontro dice in quale blocco sta e a quale file appartiene (slack di quale file, oppure spazio libero) |
 | `/forense:archivi` | Apre gli archivi (ZIP, TAR, GZIP, anche **annidati**) in memoria e registra i file contenuti come sorgenti a sé, così che gli altri parser analizzino anche i file *dentro* gli archivi |
 | `/forense:artefatti-memoria` | **Dump di RAM** Windows e Linux x86 con **Volatility 3**: sistema e ora del dump, processi (anche terminati, con righe di comando), connessioni di rete, servizi, regioni malfind, comandi bash, DLL caricate, handle, hive e chiavi di avvio/UserAssist del registro in memoria, file in cache, variabili d'ambiente (segreti omessi), SID e sessioni, moduli del kernel (anche nascosti), file aperti, indizi di rootkit; solo nomi e metadati, mai contenuti; nello stesso caso e nella stessa timeline del disco della macchina |
-| `/forense:artefatti-android` | **5 parser** per la partizione `/data` di un telefono Android (cartella o TAR/TAR.GZ letto in flusso, acquisizione già decifrata): SMS/MMS e Google Messages, registro chiamate, contatti, app installate (`packages.xml` anche in formato binario ABX), account (solo nome e tipo), reti Wi-Fi e dispositivi Bluetooth (mai chiavi), informazioni del dispositivo; Chrome ed Edge per Android con il parser dei browser |
+| `/forense:artefatti-android` | **5 parser** per la partizione `/data` di un telefono Android (cartella o TAR/TAR.GZ letto in flusso, acquisizione già decifrata): SMS/MMS e Google Messages, allegati MMS (tipo, nome, hash, firma; mai il contenuto), registro chiamate, contatti, app installate (`packages.xml` anche in formato binario ABX), **uso delle app** (`usagestats` XML e protobuf V1/V2, con gli eventi primo piano/sfondo/schermo), account (solo nome e tipo), reti Wi-Fi e dispositivi Bluetooth (mai chiavi), informazioni del dispositivo; Chrome, Edge, Samsung Internet e Firefox per Android con i parser dei browser |
 | `/forense:analisi-forense` | **Il metodo d'indagine:** catena di custodia, ordine di lavoro, comandi per ogni tipo di evidenza (disco, RAM, rete, Android), errori tipici, modello di relazione |
 
-In tutto **45 parser** (29 per Windows e di formato, 10 per Linux, 5 per Android, 1 per la RAM). I nomi dei tipi di artefatto e dei campi seguono quelli dello strumento di riferimento dove esistono, per rendere i risultati confrontabili; gli artefatti solo-Linux senza un nome consolidato stanno nel gruppo "Nostri", in italiano.
+In tutto **51 parser** (29 per Windows e di formato, 10 per Linux, 6 per macOS, 5 per Android, 1 per la RAM). I nomi dei tipi di artefatto e dei campi seguono quelli dello strumento di riferimento dove esistono, per rendere i risultati confrontabili; gli artefatti solo-Linux senza un nome consolidato stanno nel gruppo "Nostri", in italiano.
 
 Dettagli, comandi e limiti per ogni parser: [plugins/forense/README.md](plugins/forense/README.md) e i file `references/` di ogni skill.
 
@@ -103,6 +105,8 @@ Gli script non duplicano codice: tutto ciò che è condiviso sta in [`plugins/fo
 | `ext_cancellati.py` | recupero dei file cancellati su ext3/4: inode non allocati, decodifica del journal jbd2, ricostruzione di nomi, date e blocchi |
 | `attribuzione.py` | attribuzione dei riscontri del carving a blocco, inode e file proprietario |
 | `android.py` | SQLite Android in sola lettura (WAL su copia temporanea), lettura tollerante allo schema, tempi Android, decodificatore ABX |
+| `macos.py` | plist di macOS, utente dal percorso, date Cocoa |
+| `protobuf_minimo.py` | decodificatore protobuf minimo in puro Python (statistiche d'uso di Android) |
 | `tipi_comuni.py` | definizioni di tipo condivise, allineate a `tipi-riferimento.tsv` |
 
 Il contratto che ogni parser deve rispettare è in [`plugins/forense/lib/CONTRATTO-PARSER.md`](plugins/forense/lib/CONTRATTO-PARSER.md).

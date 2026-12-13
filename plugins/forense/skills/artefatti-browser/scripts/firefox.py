@@ -7,7 +7,10 @@
     uv run firefox.py --caso CASO --ingresso CASO/estratti/P3 [--copia-shadow N]
 
 File letti (nel profilo: Windows `Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/`, Linux
-`home/*/.mozilla/firefox/*/` e `root/.mozilla/firefox/*/`, Tor Browser `.../TorBrowser/Data/Browser/profile.default/`):
+`home/*/.mozilla/firefox/*/` e `root/.mozilla/firefox/*/`, Tor Browser `.../TorBrowser/Data/Browser/profile.default/`,
+Android `data/data/{org.mozilla.firefox,org.mozilla.firefox_beta,org.mozilla.fenix}/files/mozilla/*/` più, per la
+cronologia delle versioni Fenix, `databases/places.sqlite` e `files/places.sqlite`; il campo "Browser" vale
+"Firefox Android"; lo schema di Application Services è lo stesso di places, le colonne mancanti valgono NULL):
 
   places.sqlite      cronologia (moz_places), visite (moz_historyvisits), segnalibri (moz_bookmarks),
                      download (annotazioni `downloads/*` di moz_annos), icone dello schema vecchio (moz_favicons)
@@ -239,7 +242,7 @@ class Database:
 # ------------------------------------------------------------------ campi
 
 def _coda():
-    return [Campo("Browser", "testo", descrizione="Firefox o Tor Browser, dal percorso (campo nostro)"),
+    return [Campo("Browser", "testo", descrizione="Firefox, Firefox Android o Tor Browser, dal percorso (campo nostro)"),
             Campo("Profilo", "testo", descrizione="nome della cartella del profilo (campo nostro)")]
 
 
@@ -582,8 +585,16 @@ def tipo_file(percorso: Path) -> str | None:
     return None
 
 
+PACCHETTI_ANDROID = ("org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix")
+
+
 def browser_del_percorso(percorso: Path) -> str:
-    return "Tor Browser" if "torbrowser" in str(percorso).replace("\\", "/").lower() else "Firefox"
+    p = str(percorso).replace("\\", "/").lower()
+    if "torbrowser" in p:
+        return "Tor Browser"
+    if any(f"/{c}/files/" in p or f"/{c}/databases/" in p for c in PACCHETTI_ANDROID):
+        return "Firefox Android"
+    return "Firefox"
 
 
 def profilo_del_percorso(percorso: Path) -> str:

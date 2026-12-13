@@ -506,3 +506,114 @@ def usagestats_xml(nome: str = "1577934245000") -> str:
 </packages>
 </usagestats>
 """
+
+
+# ------------------------------------------------------------------ protobuf (usagestats di Android 10+)
+
+def pb_varint(n: int) -> bytes:
+    n &= (1 << 64) - 1                     # i negativi su 10 byte, come fa protobuf
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def pb_v(numero: int, valore: int) -> bytes:
+    """Campo varint."""
+    return pb_varint(numero << 3) + pb_varint(valore)
+
+
+def pb_l(numero: int, dati) -> bytes:
+    """Campo a lunghezza prefissata (stringa o messaggio annidato)."""
+    if isinstance(dati, str):
+        dati = dati.encode()
+    return pb_varint((numero << 3) | 2) + pb_varint(len(dati)) + dati
+
+
+def pb_32(numero: int, valore: int) -> bytes:
+    return pb_varint((numero << 3) | 5) + valore.to_bytes(4, "little")
+
+
+def pb_64(numero: int, valore: int) -> bytes:
+    return pb_varint((numero << 3) | 1) + valore.to_bytes(8, "little")
+
+
+def usagestats_v1() -> bytes:
+    """IntervalStatsProto (Android 10): pool di stringhe, 2 pacchetti, 4 eventi. Inizio intervallo = nome del file."""
+    pool = pb_v(1, 5) + b"".join(pb_l(2, s) for s in
+                                  ("com.esempio.app", "com.esempio.app.MainActivity", "com.altra.app", "com.root"))
+    p1 = pb_v(2, 1) + pb_v(3, 5000) + pb_v(4, 12000) + pb_v(5, 1) + pb_v(6, 7) + pb_v(8, 100) + pb_v(9, 3000) \
+        + pb_v(10, 4000) + pb_v(11, 9000)
+    p2 = pb_l(1, "com.stringa.diretta") + pb_v(4, 5)                        # nome in chiaro, senza altri campi
+    e1 = pb_v(2, 1) + pb_v(4, 2) + pb_v(5, 1000) + pb_v(6, 2) + pb_v(7, 1) + pb_v(14, 99) + pb_v(15, 4) \
+        + pb_l(9, "scorciatoia1") + pb_v(13, 2) + pb_v(17, 3)
+    e2 = pb_v(2, 1) + pb_v(5, 2000) + pb_v(7, 2)                            # MOVE_TO_BACKGROUND, senza classe
+    e3 = pb_l(1, "com.diretto.nome") + pb_l(3, "com.diretto.Classe") + pb_v(5, (-500) & ((1 << 64) - 1)) \
+        + pb_v(7, 17)                                                         # nomi in chiaro, tempo negativo
+    e4 = pb_v(2, 9) + pb_v(5, 3000) + pb_v(7, 11) + pb_v(11, 30) + pb_v(7, 200)   # indice fuori dal pool; tipo ignoto
+    return (pb_v(1, 86_400_000) + pb_l(2, pool) + pb_v(3, 1) + pb_v(4, 1) + pb_l(10, pb_v(1, 2) + pb_v(2, 5))
+            + pb_l(20, p1) + pb_l(20, p2) + pb_l(21, pb_v(2, 1)) + pb_l(22, e1) + pb_l(22, e2) + pb_l(22, e3)
+            + pb_l(22, e4))
+
+
+MAPPINGS_V2 = (pb_v(1, 3) + pb_l(2, pb_v(1, 1) + pb_l(2, "com.esempio.app") + pb_l(2, "com.esempio.app.Main")
+                                 + pb_l(2, "com.esempio.app.Altra"))
+               + pb_l(2, pb_v(1, 2) + pb_l(2, "com.altra.app")) + pb_l(2, pb_l(2, "senza.token"))   # senza token: ignorata
+               + pb_v(3, 1))                                                                         # campo ignorato
+
+
+def usagestats_v2(con_extra: bool = True) -> bytes:
+    """IntervalStatsObfuscatedProto (Android 11+): token al posto dei nomi (valore = token + 1)."""
+    p1 = pb_v(1, 1) + pb_v(3, 5000) + pb_v(4, 12000) + pb_v(5, 23) + pb_v(6, 7) + pb_v(10, 4000) + pb_v(11, 9000)
+    p2 = pb_v(1, 2) + pb_v(4, 5)
+    p3 = pb_v(1, 7) + pb_v(4, 1)                                             # token non nei mappings
+    e1 = pb_v(1, 1) + pb_v(2, 2) + pb_v(3, 1000) + pb_v(4, 2) + pb_v(5, 1) + pb_v(8, 10) + pb_v(10, 77) \
+        + pb_v(11, 2) + pb_v(12, 1) + pb_v(7, 3) + pb_v(9, 2) + pb_v(13, 3)
+    e2 = pb_v(1, 1) + pb_v(2, 3) + pb_v(3, 2000) + pb_v(5, 2) + pb_v(8, 45)
+    e3 = pb_v(1, 2) + pb_v(2, 9) + pb_v(3, 3000) + pb_v(5, 15) + pb_v(8, 77)    # classe non nei mappings; bucket ignoto
+    e4 = pb_v(5, 18) + pb_v(3, 4000)                                         # senza pacchetto
+    tot = (pb_v(1, 86_400_000) + pb_v(2, 1) + pb_v(3, 1) + pb_l(20, p1) + pb_l(20, p2) + pb_l(20, p3)
+           + pb_l(22, e1) + pb_l(22, e2) + pb_l(22, e3) + pb_l(22, e4))
+    if con_extra:
+        tot += pb_l(23, pb_l(1, "com.pendente") + pb_v(3, 5)) + pb_l(24, pb_l(1, "com.uso") + pb_v(2, 5))
+    return tot
+
+
+# ------------------------------------------------------------------ allegati MMS (tabella part con _data)
+
+JPEG = b"\xff\xd8\xff\xe0" + b"CONTENUTO-ALLEGATO-NON-DEVE-ARRIVARE-NEL-CASO" * 50
+PNG = b"\x89PNG\r\n\x1a\n" + b"png" * 40
+DATA_PARTS = "/data/user/0/com.android.providers.telephony/app_parts/"
+
+
+def mmssms_allegati(percorso: Path) -> Path:
+    """mmssms.db con la tabella part completa (name, cl, fn, _data) e allegati di ogni tipo di caso particolare."""
+    d = DATA_PARTS
+    return sqlite(percorso, f"""
+    CREATE TABLE pdu(_id INTEGER PRIMARY KEY, thread_id INT, date INT, msg_box INT, read INT, sub TEXT, m_type INT);
+    INSERT INTO pdu VALUES (1, 12, {S_2020}, 1, 1, 'foto', 132);
+    INSERT INTO pdu VALUES (2, 12, {S_2020 + 5}, 2, 1, NULL, 128);
+    CREATE TABLE addr(_id INTEGER PRIMARY KEY, msg_id INT, address TEXT, type INT);
+    INSERT INTO addr VALUES (1, 1, '+39 000 0000003', 137);
+    INSERT INTO addr VALUES (2, 2, '+39 000 0000003', 151);
+    CREATE TABLE part(_id INTEGER PRIMARY KEY, mid INT, seq INT, ct TEXT, name TEXT, chset INT, cl TEXT, fn TEXT,
+                      _data TEXT, text TEXT);
+    INSERT INTO part VALUES (1, 1, 0, 'application/smil', NULL, NULL, NULL, NULL, NULL, '<smil/>');
+    INSERT INTO part VALUES (2, 1, 1, 'text/plain', NULL, 106, NULL, NULL, NULL, 'testo');
+    INSERT INTO part VALUES (3, 1, 2, 'image/jpeg', 'foto.jpg', NULL, NULL, NULL, '{d}PART_1.jpg', NULL);
+    INSERT INTO part VALUES (4, 1, 3, 'video/3gpp', NULL, NULL, 'clip.3gp', NULL, '{d}PART_2.3gp', NULL);
+    INSERT INTO part VALUES (5, 2, 0, 'audio/amr', 'voce.amr', NULL, NULL, NULL, '{d}PART_3.amr', NULL);
+    INSERT INTO part VALUES (6, 2, 1, 'application/pdf', NULL, NULL, NULL, 'doc.pdf', '../../etc/passwd', NULL);
+    INSERT INTO part VALUES (7, 99, 0, 'image/png', 'orfana.png', NULL, NULL, NULL, '{d}PART_4.png', NULL);
+    INSERT INTO part VALUES (8, 2, 2, 'image/gif', 'nodata.gif', NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO part VALUES (9, 2, 3, 'application/octet-stream', 'vuoto', NULL, NULL, NULL, '{d}', NULL);
+    INSERT INTO part VALUES (10, 1, 4, 'image/jpeg', NULL, NULL, NULL, 'f.jpg', '{d}PART_5.jpg', NULL);
+    INSERT INTO part VALUES (11, 1, 5, 'application/zip', 'cartella.zip', NULL, NULL, NULL, '{d}PART_6.zip', NULL);
+    INSERT INTO part VALUES (12, 1, 6, 'text/x-vcard', 'c.vcf', NULL, NULL, NULL, '{d}PART_7.vcf', NULL);
+    INSERT INTO part VALUES (13, NULL, 0, 'image/png', 'senza_mid.png', NULL, NULL, NULL, '{d}PART_4.png', NULL);
+    """)

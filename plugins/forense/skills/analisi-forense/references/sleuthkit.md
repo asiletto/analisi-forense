@@ -20,7 +20,7 @@ Riferimento di tutti i comandi di The Sleuth Kit (TSK, versione 4.15), con che c
 | `mmstat` | no | Tipo del sistema di partizioni (dos, gpt…). | conferma rapida |
 | `mmcat` | no | Copia su stdout una partizione per numero. | leggere una partizione in flusso senza calcolare gli offset |
 | `tsk_imageinfo` | no | Dice se riconosce una cifratura (`Encryption: Full Disk`, `Encryption Type: LUKS`) e se TSK la sa leggere. Riconosce LUKS; un BitLocker To Go risulta "None". | seconda conferma, mai prova di assenza |
-| `pstat` | no | Informazioni su un pool di volumi (APFS). `-t` solo il tipo. | dischi macOS: trovare i volumi APFS (`-B`) |
+| `pstat` | sì (`crea-caso`) | Informazioni su un pool di volumi (APFS): contenitore, volumi con ruolo (System, Data, Preboot, Recovery, VM), blocco del volume (`APSB Block Number`, da dare a `-B`), cifratura. `-t` solo il tipo. Su un'immagine con tabella delle partizioni serve `-o SETTORE`. | dischi macOS: ogni volume diventa una partizione `P<n>V<k>` del caso; `fls`, `icat`, `istat`, `fsstat` girano con `-P apfs -B BLOCCO` (e `-S` per un'istantanea) |
 
 ## File system
 

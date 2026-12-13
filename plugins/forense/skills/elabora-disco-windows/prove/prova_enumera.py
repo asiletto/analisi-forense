@@ -112,6 +112,19 @@ class ProvaEnumera(unittest.TestCase):
         self.assertEqual(canc, 2)
         self.assertEqual(enum, 1)                       # partizione marcata enumerata
 
+    def test_volume_apfs_due_punti_nel_nome(self):
+        # su APFS ':' è un carattere normale del nome: il file non è un flusso alternativo
+        caso = casodb.apri(self.cartella)
+        caso.db.execute("UPDATE partizione SET file_system = 'APFS' WHERE sigla = 'P1'")
+        caso.chiudi()
+        bf = self.base / "apfs.txt"
+        bf.write_text(f"0|/Users/mario/a:b.txt|40|r/rrw-r--r--|99|99|24|{T}|{T}|{T}|{T}\n"
+                      f"0|/Users/mario|34|d/drwxr-xr-x|99|99|0|{T}|{T}|{T}|{T}\n", encoding="utf-8")
+        codice, out, err = esegui(["--caso", str(self.cartella), "--partizione", "P1", "--bodyfile", str(bf)])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual((r["file"], r["cartella"], r["ads"]), (1, 1, 0))
+
     def test_rilancio_non_duplica(self):
         bf = self.base / "bodyfile.txt"
         bf.write_text(BODYFILE, encoding="utf-8")

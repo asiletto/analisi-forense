@@ -82,6 +82,23 @@ class ProvaTempo(unittest.TestCase):
                          ("sì", "no", None, None))
 
 
+class ProvaFirma(unittest.TestCase):
+    def test_tipo_da_firma(self):
+        casi = {
+            b"\xff\xd8\xff\xe0abc": "image/jpeg", b"\x89PNG\r\n\x1a\nxx": "image/png", b"GIF89a....": "image/gif",
+            b"RIFF\x00\x00\x00\x00WEBPVP8 ": "image/webp", b"RIFF\x00\x00\x00\x00WAVEfmt ": "audio/wav",
+            b"\x00\x00\x00\x18ftyp3gp4": "video/3gpp", b"\x00\x00\x00\x18ftypheic": "image/heic",
+            b"\x00\x00\x00\x18ftypM4A ": "audio/mp4", b"\x00\x00\x00\x18ftypisom": "video/mp4",
+            b"#!AMR\n": "audio/amr", b"%PDF-1.4": "application/pdf", b"ID3\x03": "audio/mpeg", b"OggS\x00": "audio/ogg",
+            b"PK\x03\x04": "application/zip", b"\x7fELF\x02": "application/x-elf", b"MZ\x90\x00": "application/x-dosexec",
+            b"dex\n035\x00": "application/x-dex", b"BEGIN:VCARD\r\n": "text/x-vcard",
+            b"  <smil><head/>": "application/smil", b"solo testo\n": "text/plain", "perché".encode(): "text/plain",
+            b"\x00\x01\x02\x03\x04": None, b"": None,
+        }
+        for dati, atteso in casi.items():
+            self.assertEqual(android.tipo_da_firma(dati), atteso, dati)
+
+
 class ProvaAbx(unittest.TestCase):
     def test_tutti_i_tipi(self):
         a = S.Abx().start("radice")

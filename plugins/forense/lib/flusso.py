@@ -74,7 +74,7 @@ class Lettore:
 
     def __init__(self, percorso_immagine: str, settore: int, voce_mft: str | int):
         self._voce = voce_mft
-        self._p = subprocess.Popen(["icat", "-o", str(settore), str(percorso_immagine), str(voce_mft)],
+        self._p = subprocess.Popen(["icat", *immagine.opzioni_fs(settore), str(percorso_immagine), str(voce_mft)],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_AMBIENTE)
         self._stato()
 

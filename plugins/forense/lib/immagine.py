@@ -31,6 +31,7 @@ import tempo
 
 STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls", "fiwalk",
                        "ils", "jls", "jcat")
+STRUMENTI_FACOLTATIVI = ("pstat",)      # volumi APFS (macOS): The Sleuth Kit 4.12 o più recente
 _BLOCCO = 1 << 20
 _AMBIENTE = dict(os.environ, TZ="UTC", LC_ALL="C")
 
@@ -187,6 +188,117 @@ def formato_da_firma(testa: bytes) -> str | None:
     return None
 
 
+# --------------------------------------------------------------------------- APFS (macOS)
+# Un contenitore APFS ("pool" per The Sleuth Kit) contiene più volumi (Macintosh HD, Data, Preboot, Recovery, VM).
+# `pstat` li elenca; fls/icat/istat/fsstat li leggono con `-P apfs -B BLOCCO` (blocco del superblocco del volume
+# dentro il contenitore) e, per un'istantanea, `-S ID`. Il contenitore sta in una partizione (o è nudo, settore 0).
+
+class SettoreApfs(int):
+    """Un volume APFS: vale (come intero) il settore dove inizia il contenitore, e porta con sé il blocco del volume.
+
+    Si passa dove il resto del codice si aspetta un `settore`: `opzioni_fs()` lo traduce in `-o N -P apfs -B BLOCCO`.
+    Due volumi dello stesso contenitore sono diversi (uguaglianza e hash includono blocco e istantanea).
+    """
+    def __new__(cls, settore: int, blocco: int, istantanea: int | None = None):
+        o = super().__new__(cls, settore)
+        o.blocco, o.istantanea = int(blocco), istantanea
+        return o
+
+    def __eq__(self, altro):
+        if isinstance(altro, SettoreApfs):
+            return (int(self), self.blocco, self.istantanea) == (int(altro), altro.blocco, altro.istantanea)
+        return int.__eq__(self, altro)
+
+    def __ne__(self, altro):
+        risultato = self.__eq__(altro)
+        return risultato if risultato is NotImplemented else not risultato
+
+    def __hash__(self):
+        return hash((int(self), self.blocco, self.istantanea))
+
+    def __repr__(self):
+        return f"SettoreApfs({int(self)}, blocco={self.blocco}, istantanea={self.istantanea})"
+
+
+def opzioni_fs(settore: int) -> list[str]:
+    """Le opzioni di TSK che indicano il file system: `-o SETTORE`, più `-P apfs -B BLOCCO [-S ISTANTANEA]` per un volume APFS."""
+    o = ["-o", str(int(settore))]
+    if isinstance(settore, SettoreApfs):
+        o += ["-P", "apfs", "-B", str(settore.blocco)]
+        if settore.istantanea is not None:
+            o += ["-S", str(settore.istantanea)]
+    return o
+
+
+def _no_apfs(settore: int, comando: str) -> None:
+    """I comandi che lavorano sui blocchi (blkls...) non leggono i volumi APFS: errore chiaro invece di un offset errato."""
+    if isinstance(settore, SettoreApfs):
+        raise ErroreImmagine(f"{comando} non supporta i volumi APFS (pool): spazio non allocato e slack non disponibili")
+
+
+def contenitore_apfs(testa: bytes) -> bool:
+    """True se i primi byte sono il superblocco di un contenitore APFS (magic 'NXSB' a offset 32)."""
+    return testa[32:36] == b"NXSB"
+
+
+_RE_RUOLO = re.compile(r"^Name \(Role\): (.*) \(([^()]*)\)\s*$")
+
+
+def analizza_pstat(testo: str) -> dict:
+    """Interpreta l'uscita di `pstat`: {'uuid', 'dimensione_blocco', 'n_blocchi', 'volumi': [...]}.
+
+    Ogni volume: blocco (APSB Block Number, da dare a -B), uuid, nome, ruolo ('Data', 'System', 'Preboot',
+    'Recovery', 'VM', 'No specific role'...), cifrato (bool), maiuscole (bool, il volume distingue maiuscole).
+    """
+    r: dict = {"uuid": None, "dimensione_blocco": None, "n_blocchi": None, "volumi": []}
+    corrente = None
+    for riga in testo.splitlines():
+        t = riga.lstrip("|+-> ").strip() if riga.startswith(("|", "+")) else riga.strip()
+        if riga.startswith("+-> Volume "):
+            corrente = {"uuid": riga[len("+-> Volume "):].strip(), "blocco": None, "nome": None, "ruolo": None,
+                        "cifrato": False, "maiuscole": False}
+            r["volumi"].append(corrente)
+            continue
+        if riga.startswith("+-> "):
+            corrente = None
+            continue
+        if corrente is None:
+            m = re.match(r"^Container (\S+)", riga)
+            if m:
+                r["uuid"] = m.group(1)
+            m = re.match(r"^Block Size:\s*(\d+)", riga)
+            if m:
+                r["dimensione_blocco"] = int(m.group(1))
+            m = re.match(r"^Number of Blocks:\s*(\d+)", riga)
+            if m:
+                r["n_blocchi"] = int(m.group(1))
+            continue
+        m = re.match(r"^APSB Block Number:\s*(\d+)", t)
+        if m:
+            corrente["blocco"] = int(m.group(1))
+        m = _RE_RUOLO.match(t)
+        if m:
+            corrente["nome"], corrente["ruolo"] = m.group(1), m.group(2)
+        if t.startswith("Encrypted:"):
+            corrente["cifrato"] = t.split(":", 1)[1].strip().lower() == "yes"
+        if t.startswith("Case Sensitive:"):
+            corrente["maiuscole"] = t.split(":", 1)[1].strip().lower() == "yes"
+    r["volumi"] = [v for v in r["volumi"] if v["blocco"] is not None]
+    return r
+
+
+def volume_dati_apfs(volumi: list[dict]) -> int | None:
+    """Indice del volume da elaborare per primo in un contenitore macOS: quello di ruolo 'Data' (dove stanno gli utenti),
+    altrimenti il primo volume non di servizio (né Preboot, Recovery, VM, Update, System), altrimenti il primo."""
+    for i, v in enumerate(volumi):
+        if (v.get("ruolo") or "").lower() == "data":
+            return i
+    for i, v in enumerate(volumi):
+        if (v.get("ruolo") or "").lower() not in ("preboot", "recovery", "vm", "update", "system", "hardware", "xart"):
+            return i
+    return 0 if volumi else None
+
+
 def entropia(dati: bytes) -> float | None:
     """Entropia di Shannon in bit per byte (0-8)."""
     if not dati:
@@ -307,6 +419,55 @@ def _classifica_linux(p: str, basso: str, testa: bytes, vuoto: bool) -> str | No
     return None
 
 
+# --- file di sistema macOS ammessi su disco (volumi APFS) ---
+# Solo plist (binari `bplist00` o XML) di configurazione e testo di sistema/utente. Le app (.app) restano in flusso:
+# di un'app si ammette il solo Info.plist. Nessun eseguibile (Mach-O), script, archivio o documento.
+_MACOS_PLIST = tuple(modello_a_regex(m) for m in (
+    "System/Library/CoreServices/SystemVersion.plist", "System/Library/CoreServices/ServerVersion.plist",
+    "Library/Preferences/SystemConfiguration/*.plist", "private/var/db/dslocal/nodes/Default/users/*.plist",
+    "private/var/db/dslocal/nodes/Default/groups/*.plist",
+    "Library/Preferences/*.plist", "Users/*/Library/Preferences/*.plist",
+    "Library/LaunchAgents/*.plist", "Library/LaunchDaemons/*.plist", "Users/*/Library/LaunchAgents/*.plist",
+    "System/Library/LaunchAgents/*.plist", "System/Library/LaunchDaemons/*.plist",
+    "Applications/*.app/Contents/Info.plist", "Applications/*/*.app/Contents/Info.plist",
+    "Applications/Utilities/*.app/Contents/Info.plist", "Users/*/Applications/*.app/Contents/Info.plist",
+    "System/Applications/*.app/Contents/Info.plist",
+))
+_MACOS_TESTO = tuple(modello_a_regex(m) for m in (
+    "Users/*/.zsh_history", "Users/*/.bash_history", "Users/*/.sh_history", "Users/*/.python_history",
+    "Users/*/.zsh_sessions/*", "Users/*/.bash_sessions/*", "Users/*/.mysql_history", "Users/*/.psql_history",
+    "Users/*/.zshrc", "Users/*/.zprofile", "Users/*/.zshenv", "Users/*/.zlogin", "Users/*/.bashrc",
+    "Users/*/.bash_profile", "Users/*/.profile", "Users/*/.gitconfig",
+    "Users/*/.ssh/authorized_keys", "Users/*/.ssh/known_hosts", "Users/*/.ssh/config",
+    "var/root/.zsh_history", "var/root/.bash_history", "var/root/.zshrc", "var/root/.bash_profile",
+    "private/var/root/.zsh_history", "private/var/root/.bash_history", "private/var/root/.zshrc",
+    "private/var/root/.bash_profile",
+    "private/etc/hosts", "private/etc/sudoers", "private/etc/sudoers.d/*", "private/etc/shells", "private/etc/paths",
+    "private/etc/resolv.conf", "private/etc/ssh/sshd_config", "private/etc/ssh/ssh_config",
+    "private/var/log/system.log*", "private/var/log/install.log*", "private/var/log/wifi.log*",
+    "private/var/log/*.log", "Library/Logs/*.log", "Library/Logs/**/*.log", "Users/*/Library/Logs/**/*.log",
+))
+
+
+def _plist_valido(testa: bytes) -> bool:
+    """plist binario (`bplist00`) o XML (`<?xml` con `<plist`): struttura dichiarata, non eseguibile."""
+    if testa[:8] == b"bplist00":
+        return True
+    t = testa[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
+    return t[:5] == b"<?xml" and b"<plist" in testa[:4096] and b"<script" not in testa[:65536].lower()
+
+
+def _classifica_macos(p: str, testa: bytes, vuoto: bool) -> str | None:
+    """Categoria di un file di sistema macOS (plist, testo), o None. Chiamata dopo i controlli Windows/Linux e dopo _FIRME_VIETATE."""
+    if any(r.match(p) for r in _MACOS_PLIST):
+        return "plist" if _plist_valido(testa) else None
+    if any(r.match(p) for r in _MACOS_TESTO) and (vuoto or _sembra_testo(testa[:65536])):
+        t = testa[:65536].lower()
+        if not any(x in t for x in (b"<?php", b"<script", b"<%@")):
+            return "testo"
+    return None
+
+
 def _decodifica_testo(dati: bytes) -> str | None:
     """Testo di un file piccolo (UTF-8, UTF-16 con BOM o senza), None se non è testo."""
     if dati[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -367,7 +528,7 @@ _CARTELLE_ESE = re.compile(r"(^|/)(sru|WebCache|WebCacheV01|Sum|SoftwareDistribu
                            r"Windows Mail|Applications/Windows|catroot2|ESENT)$", re.IGNORECASE)
 CATEGORIE = ("hive", "hive_log", "evtx", "sqlite", "sqlite_ausiliario", "ese", "ese_log", "lnk", "prefetch",
              "jumplist", "mft", "logfile", "usn", "testo", "xml_attivita", "cestino", "job", "xml_wlan",
-             "journal", "utmp", "collegamento", "json")
+             "journal", "utmp", "collegamento", "json", "plist")
 
 
 _CATEGORIE_TESTO = ("testo", "xml_wlan", "xml_attivita")      # "json" mozlz4 è binario: si controlla solo la firma
@@ -465,7 +626,7 @@ def classifica(percorso: str, testa: bytes, dimensione: int | None = None) -> st
     cat = _classifica_linux(p, basso, testa, vuoto)
     if cat:
         return cat
-    return None
+    return _classifica_macos(p, testa, vuoto)
 
 
 # --------------------------------------------------------------------------- partizioni
@@ -549,10 +710,24 @@ class Immagine:
             return None
         return formato_da_firma(bytes(dati))
 
+    def e_contenitore_apfs(self, settore: int = 0, byte_settore: int = 512) -> bool:
+        """True se a `settore` c'è un contenitore APFS (magic NXSB nel primo blocco), letto con img_cat."""
+        ultimo = settore + max(1, 1024 // byte_settore) - 1       # img_cat vuole -e positivo
+        inizio = ["-s", str(settore)] if settore else []
+        try:
+            dati = _esegui(["img_cat", *inizio, "-e", str(ultimo), self._img], dati=True, tempo_max=120)
+        except ErroreImmagine:
+            return False
+        return contenitore_apfs(bytes(dati))
+
+    def volumi_apfs(self, settore: int) -> dict:
+        """I volumi del contenitore APFS che inizia a `settore` (da `pstat`): vedi `analizza_pstat`."""
+        return analizza_pstat(str(_esegui(["pstat", "-o", str(int(settore)), self._img], tempo_max=300)))
+
     def file_system(self, settore: int) -> dict[str, str] | None:
         """Tipo, etichetta, seriale e dimensione del cluster (da fsstat); None se il file system non è riconosciuto."""
         try:
-            testo = str(_esegui(["fsstat", "-o", str(settore), self._img], tempo_max=300))
+            testo = str(_esegui(["fsstat", *opzioni_fs(settore), self._img], tempo_max=300))
         except ErroreImmagine:
             return None
         fs: dict[str, str] = {}
@@ -568,7 +743,7 @@ class Immagine:
     # ---- ext2/3/4: inode non allocati, journal, byte grezzi (recupero dei file cancellati, lib/ext_cancellati.py)
     def testo_fsstat(self, settore: int) -> str:
         """L'uscita completa di `fsstat` (geometria del file system, gruppi di blocchi)."""
-        return str(_esegui(["fsstat", "-o", str(settore), self._img], tempo_max=600))
+        return str(_esegui(["fsstat", *opzioni_fs(settore), self._img], tempo_max=600))
 
     def testo_ils(self, settore: int) -> str:
         """L'uscita di `ils` (inode non allocati e usati: modo, uid/gid, dimensione, date), separata da '|'."""
@@ -604,7 +779,7 @@ class Immagine:
         destinazione = Path(destinazione)
         parziale = destinazione.with_name(destinazione.name + ".parziale")
         with open(parziale, "wb") as uscita:
-            r = subprocess.run(["fls", "-r", "-m", "/", "-o", str(settore), self._img], stdout=uscita,
+            r = subprocess.run(["fls", "-r", "-m", "/", *opzioni_fs(settore), self._img], stdout=uscita,
                                stderr=subprocess.PIPE, env=_AMBIENTE)
         if r.returncode != 0:
             raise ErroreImmagine(f"fls è uscito con {r.returncode}: {r.stderr.decode('utf-8', 'replace')[:500]}")
@@ -614,7 +789,7 @@ class Immagine:
 
     def elenca_cartella(self, settore: int, voce: int | str | None = None) -> list[tuple[str, str, str]]:
         """Contenuto di una cartella (fls senza -r): terne (tipo 'd'/'r', voce_mft, nome). voce None = radice."""
-        arg = ["fls", "-o", str(settore), self._img]
+        arg = ["fls", *opzioni_fs(settore), self._img]
         if voce is not None:
             arg.append(str(voce))
         voci = []
@@ -632,7 +807,7 @@ class Immagine:
             with img.flusso(settore, "1234-128-1") as f:
                 testa = f.read(4096)
         """
-        p = subprocess.Popen(["icat", "-o", str(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
+        p = subprocess.Popen(["icat", *opzioni_fs(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=_AMBIENTE)
         try:
             yield p.stdout
@@ -684,10 +859,12 @@ class Immagine:
             with img.flusso_non_allocato(settore) as f:
                 blocco = f.read(1 << 20)
         """
+        _no_apfs(settore, "blkls")
         return self._flusso_comando(["blkls", "-o", str(settore), self._img])
 
     def flusso_slack(self, settore: int) -> "contextmanager":
         """Flusso dello spazio di slack dei file del volume (`blkls -s`): la coda non usata dell'ultimo cluster di ogni file."""
+        _no_apfs(settore, "blkls")
         return self._flusso_comando(["blkls", "-s", "-o", str(settore), self._img])
 
     def hash_flusso(self, settore: int, voce_mft: str | int) -> RisultatoHash:
@@ -695,7 +872,7 @@ class Immagine:
         m, s1, s2 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
         n = 0
         testa = b""
-        p = subprocess.Popen(["icat", "-o", str(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
+        p = subprocess.Popen(["icat", *opzioni_fs(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=_AMBIENTE)
         try:
             while True:
@@ -740,7 +917,7 @@ class Immagine:
                     "md5": hashlib.md5(dati).hexdigest(), "sha1": hashlib.sha1(dati).hexdigest(),
                     "sha256": hashlib.sha256(dati).hexdigest()}
         m, s1, s2 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
-        p = subprocess.Popen(["icat", "-o", str(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
+        p = subprocess.Popen(["icat", *opzioni_fs(settore), self._img, str(voce_mft)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=_AMBIENTE)
         parziale = destinazione.with_name(destinazione.name + ".parziale")
         scritti = 0
@@ -848,13 +1025,15 @@ def _guid(b: bytes) -> str:
 
 # --------------------------------------------------------------------------- bodyfile
 
-def voci_da_bodyfile(percorso: str | os.PathLike) -> Iterator[dict]:
+def voci_da_bodyfile(percorso: str | os.PathLike, apfs: bool = False) -> Iterator[dict]:
     """Legge un bodyfile di Sleuth Kit (fls -r -m) e dà un dizionario per voce, pronto per `sorgente`.
 
     Le righe "($FILE_NAME)" non diventano voci: le loro quattro date finiscono nelle
     colonne fn_* della voce con lo stesso percorso e la stessa voce MFT.
     Il prefisso del punto di montaggio ('/', 'C:/') viene tolto dal percorso.
-    Date: secondi interi (è ciò che dà fls); la frazione di secondo sta solo in $MFT.
+    Date: secondi interi (è ciò che dà fls); la frazione di secondo sta solo in $MFT (su APFS in `istat`).
+    `apfs=True`: volume APFS, dove ':' è un carattere normale del nome (non un flusso alternativo) e le date
+    $FILE_NAME non esistono.
     Chiavi: tipo, percorso, voce, voce_mft, dimensione, cancellato, orfano, le quattro
     date $STANDARD_INFORMATION e le quattro $FILE_NAME.
     """
@@ -918,7 +1097,7 @@ def voci_da_bodyfile(percorso: str | os.PathLike) -> Iterator[dict]:
         voce_testo = voce_mft.split("-", 1)[0]
         base = nome
         ultimo = nome.rsplit("/", 1)[-1]
-        ads = ":" in ultimo
+        ads = ":" in ultimo and not apfs
         if ads:
             base = nome[:len(nome) - len(ultimo)] + ultimo.split(":", 1)[0]
         modo = c[3]

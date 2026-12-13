@@ -1,0 +1,69 @@
+# Registro dei parser della skill artefatti-macos (volumi APFS di macOS, dopo elabora-disco-macos).
+#
+# Stesso contratto degli altri parser (lib/CONTRATTO-PARSER.md). I modelli sono relativi alla radice del volume APFS:
+# `estratti/P2V1` (sistema, sola lettura) e `estratti/P2V2` (Data, dove stanno gli utenti): i parser scattano su
+# quello dove trovano i file. Nomi di tipo: quelli consolidati dove esistono ("User Accounts", "Startup Items",
+# "Installed Programs", "Network Profiles", "Operating System Information"), altrimenti gruppo "Nostri".
+# Mai password né hash: né nei plist né altrove.
+
+[[parser]]
+nome = "sistema-macos"
+script = "scripts/sistema.py"
+descrizione = "Versione di macOS (SystemVersion.plist) e nomi del computer (preferences.plist di SystemConfiguration)"
+ingresso = [
+  "System/Library/CoreServices/SystemVersion.plist",
+  "Library/Preferences/SystemConfiguration/preferences.plist",
+]
+tipi = ["Operating System Information"]
+
+[[parser]]
+nome = "account-macos"
+script = "scripts/account.py"
+descrizione = "Account locali da dslocal (nome, UID, nome reale, home, shell, tipo); mai hash né ShadowHashData"
+ingresso = ["private/var/db/dslocal/nodes/Default/users/*.plist"]
+tipi = ["User Accounts"]
+
+[[parser]]
+nome = "storia-shell-macos"
+script = "scripts/storia_shell.py"
+descrizione = "Cronologie zsh e bash degli utenti (.zsh_history, .bash_history, .bash_sessions): un hit per comando, con data se presente"
+ingresso = [
+  "Users/*/.zsh_history",
+  "Users/*/.bash_history",
+  "Users/*/.bash_sessions/*.history",
+  "Users/*/.zsh_sessions/*.history",
+]
+tipi = ["Cronologia shell macOS"]
+
+[[parser]]
+nome = "avvio-macos"
+script = "scripts/avvio.py"
+descrizione = "LaunchAgents e LaunchDaemons: Label, programma e argomenti, RunAtLoad"
+ingresso = [
+  "Library/LaunchAgents/*.plist",
+  "Library/LaunchDaemons/*.plist",
+  "Users/*/Library/LaunchAgents/*.plist",
+]
+tipi = ["Startup Items"]
+
+[[parser]]
+nome = "app-macos"
+script = "scripts/app.py"
+descrizione = "App installate: Info.plist dei bundle .app (nome, versione, identificatore, posizione)"
+ingresso = [
+  "Applications/*.app/Contents/Info.plist",
+  "Applications/*/*.app/Contents/Info.plist",
+  "Users/*/Applications/*.app/Contents/Info.plist",
+]
+tipi = ["Installed Programs"]
+
+[[parser]]
+nome = "wifi-macos"
+script = "scripts/wifi.py"
+descrizione = "Reti Wi-Fi conosciute (airport.preferences.plist, wifi.known-networks.plist): SSID, sicurezza, date; mai password"
+ingresso = [
+  "Library/Preferences/com.apple.airport.preferences.plist",
+  "Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist",
+  "Library/Preferences/com.apple.wifi.known-networks.plist",
+]
+tipi = ["Network Profiles"]

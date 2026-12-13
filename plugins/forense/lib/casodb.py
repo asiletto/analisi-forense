@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+import immagine
 import tempo
 from tempo import Istante
 
@@ -531,15 +532,30 @@ class Caso:
         """La riga di `sorgente` (percorso sul volume, date del file system, hash...)."""
         return self.db.execute("SELECT * FROM sorgente WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
 
+    def _riga_partizione(self, riga: sqlite3.Row | None):
+        """La riga di `partizione`. Per un volume APFS (attributo `apfs_blocco` della sua sorgente) `settore_inizio` è un
+        `immagine.SettoreApfs`: un intero (inizio del contenitore) che porta con sé il blocco del volume, così ogni chiamata
+        a Sleuth Kit che riceve il settore aggiunge da sola `-P apfs -B BLOCCO`. Per gli altri file system la riga è invariata."""
+        if riga is None:
+            return None
+        blocco = self.attributo(riga["sorgente_id"], "apfs_blocco")
+        if blocco is None:
+            return riga
+        r = dict(riga)
+        snap = self.attributo(riga["sorgente_id"], "apfs_istantanea")
+        r["settore_inizio"] = immagine.SettoreApfs(riga["settore_inizio"], int(blocco), int(snap) if snap else None)
+        return r
+
     def partizione_di(self, sorgente_id: int) -> sqlite3.Row | None:
         """La riga di `partizione` a cui appartiene una sorgente (un file del volume vivo o di una copia shadow)."""
         for _ in range(64):
             p = self.db.execute("SELECT * FROM partizione WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
             if p is not None:
-                return p
+                return self._riga_partizione(p)
             c = self.db.execute("SELECT partizione_id FROM copia_shadow WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
             if c is not None:
-                return self.db.execute("SELECT * FROM partizione WHERE partizione_id = ?", (c["partizione_id"],)).fetchone()
+                return self._riga_partizione(self.db.execute(
+                    "SELECT * FROM partizione WHERE partizione_id = ?", (c["partizione_id"],)).fetchone())
             r = self.db.execute("SELECT padre_id FROM sorgente WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
             if r is None or r["padre_id"] is None:
                 return None
@@ -636,7 +652,7 @@ class Caso:
         if r is None:
             elenco = ", ".join(x[0] for x in self.db.execute("SELECT sigla FROM partizione ORDER BY partizione_id"))
             raise ErroreCaso(f"partizione {sigla!r} sconosciuta (nel caso: {elenco or 'nessuna'})")
-        return r
+        return self._riga_partizione(r)
 
     def percorso_immagine(self) -> str:
         """Il percorso dell'immagine registrato alla creazione del caso."""

@@ -39,6 +39,8 @@ class FakeImmagine:
     fs_solleva = False             # se True, file_system solleva (guasto a metà transazione)
     formato_per_settore = {}       # settore_inizio -> "QCOW2"/"LUKS"/"BitLocker"/... (0 = immagine intera)
     info_finte = {}
+    apfs_per_settore = {}          # settore_inizio -> uscita di immagine.analizza_pstat (contenitore APFS)
+    pstat_solleva = False
 
     def __init__(self, percorso):
         self.percorso = Path(percorso)
@@ -51,6 +53,14 @@ class FakeImmagine:
 
     def formato_volume(self, settore=0, byte_settore=512):
         return FakeImmagine.formato_per_settore.get(settore)
+
+    def e_contenitore_apfs(self, settore=0, byte_settore=512):
+        return settore in FakeImmagine.apfs_per_settore
+
+    def volumi_apfs(self, settore):
+        if FakeImmagine.pstat_solleva:
+            raise immagine.ErroreImmagine("pstat guasto (simulato)")
+        return FakeImmagine.apfs_per_settore[settore]
 
     def file_system(self, settore):
         if FakeImmagine.fs_solleva:
@@ -84,6 +94,8 @@ def partizioni_standard():
     FakeImmagine.copie_sollevano = set()
     FakeImmagine.fs_solleva = False
     FakeImmagine.formato_per_settore = {}
+    FakeImmagine.apfs_per_settore = {}
+    FakeImmagine.pstat_solleva = False
 
 
 def esegui(argv, con_fake=True):
@@ -220,6 +232,63 @@ class ProvaCreaCaso(unittest.TestCase):
         # EFI FAT32 + XFS (che TSK non riconosce): nessuna principale, non la FAT di avvio
         self.assertIsNone(self._principale(
             [("P1", 2048, 400), ("P2", 4096, 90000)], {2048: {"file_system": "FAT32"}, 4096: None}))
+
+    # ---- contenitori APFS (macOS): i volumi diventano partizioni P<n>V<k>
+    def _pool(self, *volumi):
+        return {"uuid": "U", "dimensione_blocco": 4096, "n_blocchi": 100,
+                "volumi": [{"blocco": b, "uuid": f"V{b}", "nome": n, "ruolo": r, "cifrato": c, "maiuscole": False}
+                           for b, n, r, c in volumi]}
+
+    def test_apfs_volumi_e_principale_data(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 1000, 512, "EFI"),
+                                         immagine.Partizione("P2", 2048, 90000, 512, "disk image")]
+        FakeImmagine.fs_per_settore = {40: {"file_system": "FAT32"}, 2048: None}
+        FakeImmagine.apfs_per_settore = {2048: self._pool((10, "Macintosh HD", "System", False), (20, "Macintosh HD - Data", "Data", False),
+                                                          (30, "Preboot", "Preboot", False))}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual([p["sigla"] for p in r["partizioni"]], ["P1", "P2", "P2V1", "P2V2", "P2V3"])
+        self.assertEqual(r["chiavi"]["partizione_principale"], "P2V2")        # il volume Data
+        self.assertEqual(r["partizioni"][2]["file_system"], "APFS")
+        self.assertEqual(r["partizioni"][1]["file_system"], "APFS (contenitore)")
+        self.assertEqual(r["partizioni"][3]["etichetta"], "Macintosh HD - Data")
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        s = caso.partizione("P2V2")["settore_inizio"]
+        self.assertEqual((int(s), s.blocco), (2048, 20))
+        self.assertEqual(caso.partizione("P2")["settore_inizio"], 2048)
+        self.assertEqual(caso.attributo(caso.partizione("P2V1")["sorgente_id"], "apfs_ruolo"), "System")
+        caso.chiudi()
+
+    def test_apfs_nudo_un_volume(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 0, 8000, 512, "volume senza tabella delle partizioni")]
+        FakeImmagine.fs_per_settore = {0: None}
+        FakeImmagine.apfs_per_settore = {0: self._pool((107, "apfs_test", "No specific role", False))}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        self.assertEqual(json.loads(out)["chiavi"]["partizione_principale"], "P1V1")
+
+    def test_apfs_cifrato_niente_principale(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 8000, 512, "disk image")]
+        FakeImmagine.fs_per_settore = {40: None}
+        FakeImmagine.apfs_per_settore = {40: self._pool((130, "Cifrato", "No specific role", True))}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertNotIn("partizione_principale", r["chiavi"])
+        self.assertIn("cifrato", r["partizioni"][1]["descrizione"])
+        self.assertEqual(r["n_avvisi"], 1)
+
+    def test_apfs_pstat_guasto(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 8000, 512, "disk image")]
+        FakeImmagine.fs_per_settore = {40: None}
+        FakeImmagine.apfs_per_settore = {40: self._pool()}
+        FakeImmagine.pstat_solleva = True
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual(r["n_errori"], 1)                                   # registrato, il caso resta creato
+        self.assertEqual([p["sigla"] for p in r["partizioni"]], ["P1"])
 
     # ---- contenitori e volumi da preparare prima
     def test_immagine_qcow2_si_ferma(self):

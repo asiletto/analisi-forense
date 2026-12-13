@@ -668,6 +668,8 @@ class ProvaParserComune(unittest.TestCase):
             (sciolti / "C.EXE-3.pf").write_bytes(b"x")
             (sciolti / "leggimi.txt").write_bytes(b"x")
             self.assertEqual([p.name for p in parser_comune.trova_ingressi([sciolti], ["Windows/Prefetch/*.pf"])], ["C.EXE-3.pf"])
+            # nell'orchestratore (per_nome=False) il solo nome non basta: niente file di un altro sistema
+            self.assertEqual(parser_comune.trova_ingressi([sciolti], ["Windows/Prefetch/*.pf"], per_nome=False), [])
             uno = parser_comune.trova_ingressi([sciolti / "leggimi.txt"], ["Windows/Prefetch/*.pf"])
             self.assertEqual([p.name for p in uno], ["leggimi.txt"])
 

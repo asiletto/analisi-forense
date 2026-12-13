@@ -18,12 +18,12 @@
 [[parser]]
 nome = "messaggi-android"
 script = "scripts/messaggi.py"
-descrizione = "SMS/MMS del provider di sistema (mmssms.db) e messaggi di Google Messages (bugle_db, con WAL): un hit per messaggio"
+descrizione = "SMS/MMS del provider di sistema (mmssms.db) e messaggi di Google Messages (bugle_db, con WAL): un hit per messaggio; allegati MMS (tipo, nome, dimensione, hash del file in app_parts se nell'acquisizione): un hit per allegato"
 ingresso = [
   "**/com.android.providers.telephony/databases/mmssms.db{,-wal}",
   "**/com.google.android.apps.messaging/databases/bugle_db{,-wal}",
 ]
-tipi = ["Messaggi Android"]
+tipi = ["Messaggi Android", "Allegati MMS Android"]
 
 [[parser]]
 nome = "chiamate-contatti-android"
@@ -37,14 +37,16 @@ tipi = ["Registro chiamate Android", "Contatti Android"]
 [[parser]]
 nome = "app-android"
 script = "scripts/app.py"
-descrizione = "Pacchetti installati (packages.xml in testo o ABX, packages.list) con date di installazione/aggiornamento; usagestats XML (Android fino al 9; protobuf dichiarato non decodificato)"
+descrizione = "Pacchetti installati (packages.xml in testo o ABX, packages.list) con date di installazione/aggiornamento; usagestats (XML fino ad Android 9, protobuf V1 di Android 10 e V2 con `mappings` di Android 11+): uso per app ed eventi"
 ingresso = [
   "**/system/packages.xml",
   "**/system/packages.list",
   "**/system/usagestats/*/*/*",
   "**/system_ce/*/usagestats/*/*",
+  "**/system/usagestats/*/mappings",
+  "**/system_ce/*/usagestats/mappings",
 ]
-tipi = ["Installed Programs", "Uso app Android"]
+tipi = ["Installed Programs", "Uso app Android", "Eventi uso app Android"]
 
 [[parser]]
 nome = "dispositivo-android"

@@ -77,7 +77,7 @@ class Prova(unittest.TestCase):
             caso = S.nuovo_caso(base)
             us = base / "ing" / "data" / "system" / "usagestats" / "0"
             S.scrivi(us / "daily" / "1577934245000", S.usagestats_xml())
-            S.scrivi(us / "weekly" / "1577934245001", b"\x0a\x03abc\x00\x01protobuf")     # protobuf: non decodificato
+            S.scrivi(us / "weekly" / "1577934245001", b"\x0a\x03abc\x00\x01protobuf")     # protobuf non valido: errore
             S.scrivi(us / "weekly" / "version", "1")                                         # non numerico: ignorato
             S.scrivi(us / "monthly" / "5", "<usagestats><rotto")                             # XML non valido
             ce = base / "ing" / "data" / "system_ce" / "0" / "usagestats" / "yearly"
@@ -86,7 +86,7 @@ class Prova(unittest.TestCase):
             abx.attr("timeActive", 7, "long").end("package").end("packages").end("usagestats")
             S.scrivi(ce / "1000", abx.fine())
             riep = S.esegui(A, caso, base / "ing")
-            self.assertEqual((riep["n_errori"], riep["n_avvisi"], riep["n_hit"]), (1, 1, 3))
+            self.assertEqual((riep["n_errori"], riep["n_avvisi"], riep["n_hit"]), (2, 0, 3))
             uso = {u["Application Name"]: u for u in S.hit(caso, "Uso app Android")}
             self.assertEqual(uso["com.esempio.app"]["Ultimo uso" + UTC], "2020-01-02T03:04:10.000000Z")   # inizio + 5 s
             self.assertEqual((uso["com.esempio.app"]["Tempo attivo (ms)"], uso["com.esempio.app"]["Intervallo"]),
@@ -94,7 +94,7 @@ class Prova(unittest.TestCase):
             self.assertNotIn("Ultimo uso" + UTC, uso["com.altra.app"])
             self.assertNotIn("Tempo attivo (ms)", uso["com.altra.app"])
             self.assertEqual(uso["com.abx.app"]["Ultimo uso" + UTC], "1970-01-01T00:00:03.000000Z")
-            self.assertIn("protobuf", " ".join(m for _t, m in S.problemi(caso)))
+            self.assertIn("protobuf usagestats non valido", " ".join(m for _t, m in S.problemi(caso)))
 
     def test_file_non_xml_e_ingresso_estraneo(self):
         with tempfile.TemporaryDirectory() as d:
