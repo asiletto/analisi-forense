@@ -73,7 +73,7 @@ class Finto:
             return 0, "avvio\n" + json.dumps({"voci_inserite": 7, "n_errori": 0}), ""
         if nome == "estrai-sistema":
             return 0, json.dumps({"estratti": 4, "totale_estratti": 4, "completo": True, "n_errori": 0, "rifiutati": 1}), ""
-        if nome == "copie-shadow":
+        if nome in ("copie-shadow", "istantanee-apfs"):
             return 0, json.dumps({"completo": True, "totale_estratti_copie": 2, "copie": [
                 {"enumerazione": "eseguita", "estrazione": {"estratti": 2, "uguali": 1, "falliti": 0, "rifiutati": 0}}]}), ""
         if nome == "deduplica":
@@ -312,6 +312,34 @@ class ProvaElabora(unittest.TestCase):
             self.finto.prepara("copie-shadow", risposta)
             _c, esiti, _o, _e = self.esegui("--solo", "copie-shadow")
             self.assertEqual(self.trova(esiti, "copie-shadow")["esito"], atteso)
+
+    def test_istantanee_apfs(self):
+        """Su un volume APFS le copie sono le istantanee: script, ambiti P1-SNAP<k> e messaggio dedicati."""
+        costruisci_caso(self.caso, copie=())
+        self.scrivi("UPDATE partizione SET file_system = 'APFS'")
+        _c, esiti, _o, _e = self.esegui("--solo", "copie-shadow")
+        self.assertEqual(self.trova(esiti, "copie-shadow")["dettaglio"], "nessuna istantanea APFS rilevata")
+        self.scrivi("INSERT INTO copia_shadow(partizione_id, numero, identificativo) SELECT partizione_id, 1, 'apfs-xid:5' FROM partizione")
+        self.scrivi("INSERT INTO copia_shadow(partizione_id, numero, identificativo) SELECT partizione_id, 2, 'apfs-xid:9' FROM partizione")
+        c = casodb.apri(self.caso)
+        c.inizia_esecuzione(fase="estrai-vss", ambito="P1-SNAP1").chiudi()
+        c.chiudi()
+        _c, esiti, _o, _e = self.esegui("--solo", "copie-shadow", "--elenca")
+        self.assertIn("2 copie (1 già elaborate", self.trova(esiti, "copie-shadow")["dettaglio"])
+        self.esegui("--solo", "copie-shadow", "--copia-shadow", "2")
+        nome, argv = self.finto.chiamate[-1]
+        self.assertEqual(nome, "istantanee-apfs")
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--copia"], ["2"])
+        # i parser girano sulle cartelle P1-SNAP<k> (non P1-VSS<k>), con --copia-shadow k
+        self.registro = [voce(self.scr, "zsh", ingresso=("Users/*/.zsh_history",))]
+        self.estratti("Users/mario/.zsh_history", ambito="P1")
+        self.estratti("Users/mario/.zsh_history", ambito="P1-SNAP1")
+        self.estratti("Users/mario/.zsh_history", ambito="P1-VSS2")                 # non è una cartella di istantanea
+        _c, esiti, _o, _e = self.esegui("--solo", "parser")
+        self.assertEqual(self.trova(esiti, "parser", "zsh (P1-SNAP1)")["esito"], "eseguita")
+        self.assertFalse([e for e in esiti if "VSS" in e["nome"] or "SNAP2" in e["nome"]])
+        argv = [a for n, a in self.finto.chiamate if n == "zsh"][1]
+        self.assertEqual((argomento(argv, "--copia-shadow"), argomento(argv, "--ambito")), ("1", "P1-SNAP1"))
 
     # ------------------------------------------------------------------ parser
 

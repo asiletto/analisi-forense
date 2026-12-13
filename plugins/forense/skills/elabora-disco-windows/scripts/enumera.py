@@ -16,6 +16,10 @@ $FILE_NAME. Le date vengono da `fls -r -m` e hanno la precisione del secondo.
   (il prefisso '/' o 'C:/' viene tolto da solo). Il file deve riguardare la stessa partizione.
 - Su un volume APFS (sigla P<n>V<k>) `fls` gira con `-P apfs -B BLOCCO`; le date hanno la precisione del secondo
   (i nanosecondi si leggono con `istat`). Con --bodyfile: `fls -r -m / -o SETTORE -P apfs -B BLOCCO IMMAGINE`.
+- Su un volume FAT12/16/32 o exFAT le date sono ORA LOCALE del dispositivo (exFAT: UTC con lo scostamento dichiarato):
+  convertite in UTC solo se il fuso del caso è noto (`crea-caso.py --fuso`), altrimenti le colonne UTC restano vuote e
+  l'originale sta negli attributi `*_locale` (con un avviso); i file cancellati hanno `fat_affidabilita` (Alta, Media,
+  Bassa: la Bassa passa a `cancellato = 2` e i parser di formato non la leggono). Vedi lib/fat_cancellati.py.
 - Rilanciare non crea doppioni: le voci già presenti vengono saltate.
 """
 import argparse
@@ -25,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import casodb      # noqa: E402
+import fat_cancellati   # noqa: E402
 import immagine    # noqa: E402
 
 
@@ -65,10 +70,16 @@ def main() -> int:
                 yield v
 
         inserite = caso.aggiungi_sorgenti(righe())
+        fat = {}
+        if fat_cancellati.tipo_fat(part["file_system"]):
+            # FAT/exFAT: date in ora locale (o con scostamento exFAT) e affidabilità dei file cancellati
+            img = immagine.Immagine(caso.percorso_immagine())
+            fat = {"date": fat_cancellati.normalizza_date(caso, part, img, es),
+                   "cancellati": fat_cancellati.analizza_cancellati(caso, part, img, es)}
         caso.db.execute("UPDATE partizione SET enumerata = 1 WHERE partizione_id = ?", (part["partizione_id"],))
         caso.db.execute("ANALYZE sorgente")
     riepilogo = es.riepilogo() | {"partizione": sigla, "bodyfile": str(bodyfile), "voci_lette": es.n_ingressi,
-                                  "voci_inserite": inserite, **conteggi}
+                                  "voci_inserite": inserite, **conteggi} | ({"fat": fat} if fat else {})
     print(json.dumps(riepilogo, ensure_ascii=False))
     caso.chiudi()
     return 0

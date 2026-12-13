@@ -75,7 +75,7 @@ CASO/
 CASO/estratti/<sigla>/<percorso sul volume>
 ```
 
-- `<sigla>` è la partizione: `P1`, `P2`… nell'ordine della tabella delle partizioni (nello strumento di riferimento "Partition 1", "Partition 2"…). Per una copia shadow è **`P<n>-VSS<k>`** (es. `P3-VSS2`: partizione 3, copia shadow numero 2, la 1 è la più vecchia): contiene solo i file diversi dal vivo e dalle copie precedenti (confronto per hash). È anche l'**ambito** dei parser su quella copia (§ 14).
+- `<sigla>` è la partizione: `P1`, `P2`… nell'ordine della tabella delle partizioni (nello strumento di riferimento "Partition 1", "Partition 2"…). Per una copia shadow è **`P<n>-VSS<k>`** (es. `P3-VSS2`: partizione 3, copia shadow numero 2, la 1 è la più vecchia): contiene solo i file diversi dal vivo e dalle copie precedenti (confronto per hash). È anche l'**ambito** dei parser su quella copia (§ 14). Su un volume APFS (macOS) le copie sono le **istantanee**: stessa tabella `copia_shadow` (identificativo `apfs-xid:XID`), stesso numero in `sorgente.copia_shadow`, ma cartella e ambito **`P<n>V<k>-SNAP<j>`** (es. `P2V2-SNAP1`); i parser le trattano come le copie shadow (`--copia-shadow N`, hit `recuperato`).
 - `<percorso sul volume>` è il percorso originale, dalla radice, con le maiuscole originali e le barre `/`. L'unico carattere cambiato è `:` (flussi alternativi), che diventa `_` (`immagine.nome_locale`). **I due nomi sono equivalenti nei modelli**: in un modello `:` vale sia ':' (nome sul volume, in `sorgente`) sia '_' (nome in `estratti/`), quindi si scrive sempre `$Extend/$UsnJrnl:$J` e il modello funziona in `estrai-sistema` e nel parser.
 
 Esempi:
@@ -119,7 +119,7 @@ uv run skills/<skill>/scripts/<nome>.py --caso CASO --ingresso PERCORSO [--ingre
 |---|---|
 | `--caso CASO` | cartella del caso (contiene `caso.db`). Obbligatorio. |
 | `--ingresso PERCORSO` | file o cartella da leggere. Ripetibile. L'orchestratore passa `CASO/estratti/<sigla>`; un utente può passare una cartella qualunque o un file singolo. |
-| `--copia-shadow N` | i file vengono dalla copia shadow N: gli hit nascono con `recuperato = 1`. |
+| `--copia-shadow N` | i file vengono dalla copia shadow N (o, su APFS, dall'istantanea N): gli hit nascono con `recuperato = 1`. |
 | `--ambito TESTO` | nome di ciò su cui si lavora. Predefinito: la sigla ricavata dall'ingresso (`P3`), o il percorso. Rilanciare con lo stesso ambito sostituisce gli hit precedenti dello stesso parser. |
 
 Il parser **non** riceve l'elenco dei suoi file: riceve una radice e cerca da sé, con i modelli che ha dichiarato in `parser.toml`. Lo fa `parser_comune.avvia`, che passa a `elabora()` l'elenco già pronto. Regole di ricerca (`parser_comune.trova_ingressi`):
@@ -340,6 +340,7 @@ Un hit è un record della fonte (una riga, un evento, un file, un valore di regi
 3. **Una data mai valorizzata non si salva.** FILETIME zero, epoca zero, 1601, valori impossibili: le funzioni di `tempo` restituiscono `None` e il campo resta senza riga. (lo strumento di riferimento salva 1601-01-01: il collaudo mostrerà quel campo come "solo nello strumento di riferimento", ed è giusto così.)
 4. **Fonti in ora locale** (data DOS, molti log di testo, EXIF, alcune chiavi di registro): converti con `tempo.locale_a_utc(dt, caso.fuso)` o con il parametro `fuso=` delle altre funzioni. L'`Istante` risultante è marcato `locale`: nel database il frammento ha `data_locale = 1` e il valore originale in `testo`. Se il fuso della macchina non è noto (`caso.fuso` è `None`) le stesse funzioni restituiscono un `Istante` senza valore UTC: il campo resta salvato come testo originale, fuori dalla timeline, e `es.hit` registra da solo un avviso (uno per campo).
 5. **Date FAT/DOS.** Su un file system FAT vero (chiavette, schede) sono ora locale: `tempo.da_dos(data, ora, caso.fuso)`. Gli elementi shell salvati dentro un volume NTFS (Shellbags, LNK, jump list) le scrivono invece in UTC (verificato contro `$STANDARD_INFORMATION`: stesso istante, 0-2 s): `tempo.da_dos_utc(data, ora)`, senza fuso e senza il segno `locale`.
+5a. **Le date del file system FAT/exFAT** (colonne `*_utc` di `sorgente`, quindi i campi "File System … UTC" degli hit) sono corrette da `enumera` (`lib/fat_cancellati.py`, § 11e): FAT = ora locale del dispositivo convertita con `caso.fuso`; senza fuso le colonne restano vuote e l'originale sta negli attributi `modificato_locale`, `creato_locale`, `accesso_locale`. Un parser che legge quelle colonne trova quindi `NULL` (come per ogni data assente): nessun codice speciale.
 5b. Se una fonte dichiara il proprio scostamento (ISO con `+01:00`) usalo: non è "ora locale".
 6. Scrivi nel docstring del parser quali campi sono in ora locale nella fonte.
 7. Le date del file system del file di origine stanno in `sorgente` (da `caso.info_sorgente`): hanno la precisione del secondo perché vengono da `fls`. Se le copi in un campo, mettilo `in_impronta=False`.
@@ -462,6 +463,15 @@ come i vivi, senza scrivere nulla su disco:
 - **Ordine.** I parser a valle dichiarano `dopo = ["file-cancellati-ext"]` (oltre a `archivi`): l'orchestratore lo esegue prima.
 - **Chi scrive questi parser** non deve fare nulla di speciale; solo, se non usa `flusso.principale` e legge da sé le
   righe di `sorgente`, deve chiamare `flusso.carica_mappa` e `apri_lettore` con `_blocchi` per ottenere gli stessi file.
+
+### 11e. Volumi FAT12/16/32 ed exFAT: cancellati e date
+
+Lo fa `enumera` per le partizioni con `file_system` FAT12/16/32 o exFAT (modulo `lib/fat_cancellati.py`), senza nuovi parser né schema nuovo:
+
+- **Lettura dei cancellati.** `icat INODE` (con o senza `-r`: identico, verificato) legge un file FAT cancellato assumendo cluster contigui dal cluster iniziale (conservato nella voce di cartella) e SALTANDO i cluster oggi allocati ad altri file; la catena nella FAT è azzerata. Il nome perde il primo carattere (8.3: `_EMO.TXT`) ma i nomi lunghi (LFN) si ritrovano interi; le cartelle cancellate e i loro figli compaiono con percorso completo. `flusso.Lettore` quindi non cambia: i parser di formato (documenti, media, archivi, cifrati) leggono i cancellati FAT come i vivi e i loro hit hanno `recuperato = 1`.
+- **Affidabilità.** Per ogni file cancellato `enumera` confronta i settori che `icat` leggerebbe (`istat`) con la dimensione, controlla con `blkstat` se il cluster iniziale è allocato e cerca sovrapposizioni con altri file cancellati. Scrive in `sorgente_attributo` `fat_affidabilita` (Alta = un solo cluster; Media = contiguità assunta o salti su cluster allocati, frammentazione presunta; Bassa = cluster iniziale riusato, contenuto troncato o intervallo che contiene l'inizio di un altro file cancellato) e `fat_motivo`. **Bassa ⇒ `cancellato = 2`** (come un inode riassegnato): `righe_candidate` la esclude, quindi nessun parser in flusso emette hit con contenuto che può essere di un altro file; un avviso di `enumera` la elenca. **Media**: i parser leggono il file e `flusso.principale` aggiunge un avviso per ogni file ("affidabilità Media, contenuto da verificare"); la riga porta `_affidabilita` per chi non usa `principale`.
+- **Date.** `*_utc` contiene UTC vero: exFAT con scostamento valido (3 byte per voce, che The Sleuth Kit ignora e `enumera` rilegge dalla voce di cartella) = UTC esatto; FAT, o exFAT senza scostamento, = ora locale convertita con `caso.fuso`, oppure `NULL` con avviso se il fuso non è noto. L'attributo `data_fs` dice come (`utc-exfat`, `locale-convertita`, `locale`); `accesso_solo_data = 1` su FAT (la data di accesso non ha l'ora: 00:00 locale è un segnaposto, convertita può cadere il giorno prima). FAT: risoluzione 2 s. Rilanciare `enumera` dopo `crea-caso.py --fuso` completa le colonne.
+- **Limiti.** Un cluster liberato e poi riscritto da un file a sua volta cancellato, o un file frammentato il cui buco è libero, non si distinguono dal solo file system (Media, non Alta: verificare firma e struttura). Nome exFAT cancellato su due voci può risultare troncato da TSK (estensione persa). I parser che cercano per estensione perdono il file se il nome è troncato.
 
 ## 12. Errori e avvisi
 

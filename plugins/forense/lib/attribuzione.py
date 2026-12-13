@@ -41,13 +41,15 @@ MASSIMO_PREDEFINITO = 20000
 FLUSSI = ("non-allocato", "slack")  # i flussi attribuibili: gli altri sono già file (pagefile.sys...)
 
 # nomi dei campi aggiunti agli hit di carving (campi nostri, fuori dall'impronta)
-CAMPI = ("Blocco Volume", "Stato Blocco", "Attribuzione", "Inode Proprietario", "File Proprietario", "Metodo Attribuzione")
+CAMPI = ("Blocco Volume", "Stato Blocco", "Attribuzione", "Inode Proprietario", "File Proprietario", "Metodo Attribuzione",
+         "Xid Liberazione")
 
 CLASSE_LIBERO = "spazio libero"
 CLASSE_RESIDUO = "residuo di file cancellato"
 CLASSE_SLACK = "slack di file"
 CLASSE_SLACK_ORFANO = "slack senza proprietario noto"
 CLASSE_ALLOCATO = "blocco allocato a file"
+CLASSE_LIBERATO_DI_RECENTE = "liberato di recente (coda di liberazione APFS)"
 
 
 @dataclass
@@ -60,11 +62,13 @@ class Esito:
     cancellato: bool = False          # il proprietario trovato è un nome non allocato (file cancellato)
     classe: str = ""
     metodo: str = ""
+    xid: int | None = None            # APFS: transazione che ha liberato il blocco (coda di liberazione)
 
     def valori(self) -> dict:
         """I valori da passare a `es.hit` (le chiavi sono quelle di `CAMPI`)."""
         v = {"Blocco Volume": self.blocco, "Stato Blocco": self.stato, "Attribuzione": self.classe,
-             "Inode Proprietario": self.inode, "File Proprietario": self.percorso, "Metodo Attribuzione": self.metodo}
+             "Inode Proprietario": self.inode, "File Proprietario": self.percorso, "Metodo Attribuzione": self.metodo,
+             "Xid Liberazione": self.xid}
         return {k: x for k, x in v.items() if x is not None}
 
 
@@ -339,4 +343,34 @@ def attribuisci(immagine: str, settore: int, richieste: list[tuple[str, int]], m
         if e is not None:
             rep.attribuiti += 1
             rep.con_proprietario += e.inode is not None
+    return esiti, rep
+
+
+# --------------------------------------------------------------------------- APFS (contenitore)
+
+def attribuisci_apfs(spazio, offset_nel_flusso: list[int]) -> tuple[list[Esito | None], Resoconto]:
+    """Attribuisce i riscontri del flusso dello spazio libero di un contenitore APFS (`apfs_spazio.SpazioLibero`).
+
+    Nessuno strumento da lanciare: l'offset nel flusso è riportato al blocco del CONTENITORE dalla tabella degli intervalli.
+    `Blocco Volume` è il blocco del contenitore (APFS non ha blocchi per volume: lo spazio è condiviso). Due origini:
+      - bitmap dello spaceman: `spazio libero` (di nessuno), stato `non allocato`;
+      - coda di liberazione: `liberato di recente (coda di liberazione APFS)` con l'xid della transazione che ha liberato il
+        blocco, stato `in coda di liberazione` (ancora marcato allocato nel bitmap).
+    APFS non conserva nel blocco libero il proprietario precedente: nessun inode, nessun nome (l'eventuale file d'origine si
+    cerca per hash tra le istantanee e il volume vivo)."""
+    rep = Resoconto(richieste=len(offset_nel_flusso), metodo="spaceman")
+    esiti: list[Esito | None] = []
+    for off in offset_nel_flusso:
+        p = spazio.posizione(off)
+        if p is None:
+            esiti.append(None)
+            continue
+        blocco, intervallo = p
+        rep.attribuiti += 1
+        if intervallo.origine == "coda":
+            esiti.append(Esito(blocco, "in coda di liberazione", classe=CLASSE_LIBERATO_DI_RECENTE,
+                               metodo="coda di liberazione dello spaceman", xid=intervallo.xid))
+        else:
+            esiti.append(Esito(blocco, "non allocato", classe=CLASSE_LIBERO, metodo="bitmap dello spaceman"))
+    rep.distinti = len({e.blocco for e in esiti if e})
     return esiti, rep

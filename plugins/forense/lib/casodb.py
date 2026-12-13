@@ -532,17 +532,19 @@ class Caso:
         """La riga di `sorgente` (percorso sul volume, date del file system, hash...)."""
         return self.db.execute("SELECT * FROM sorgente WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
 
-    def _riga_partizione(self, riga: sqlite3.Row | None):
+    def _riga_partizione(self, riga: sqlite3.Row | None, istantanea: int | None = None):
         """La riga di `partizione`. Per un volume APFS (attributo `apfs_blocco` della sua sorgente) `settore_inizio` è un
         `immagine.SettoreApfs`: un intero (inizio del contenitore) che porta con sé il blocco del volume, così ogni chiamata
-        a Sleuth Kit che riceve il settore aggiunge da sola `-P apfs -B BLOCCO`. Per gli altri file system la riga è invariata."""
+        a Sleuth Kit che riceve il settore aggiunge da sola `-P apfs -B BLOCCO`. Per gli altri file system la riga è invariata.
+        `istantanea`: xid dell'istantanea APFS di cui si leggono i file (aggiunge `-S XID`); ha la precedenza sull'attributo
+        `apfs_istantanea` del volume."""
         if riga is None:
             return None
         blocco = self.attributo(riga["sorgente_id"], "apfs_blocco")
         if blocco is None:
             return riga
         r = dict(riga)
-        snap = self.attributo(riga["sorgente_id"], "apfs_istantanea")
+        snap = istantanea if istantanea is not None else self.attributo(riga["sorgente_id"], "apfs_istantanea")
         r["settore_inizio"] = immagine.SettoreApfs(riga["settore_inizio"], int(blocco), int(snap) if snap else None)
         return r
 
@@ -554,8 +556,10 @@ class Caso:
                 return self._riga_partizione(p)
             c = self.db.execute("SELECT partizione_id FROM copia_shadow WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
             if c is not None:
+                xid = self.attributo(sorgente_id, "apfs_xid")        # istantanea APFS: i suoi file si leggono con -S XID
                 return self._riga_partizione(self.db.execute(
-                    "SELECT * FROM partizione WHERE partizione_id = ?", (c["partizione_id"],)).fetchone())
+                    "SELECT * FROM partizione WHERE partizione_id = ?", (c["partizione_id"],)).fetchone(),
+                    int(xid) if xid else None)
             r = self.db.execute("SELECT padre_id FROM sorgente WHERE sorgente_id = ?", (sorgente_id,)).fetchone()
             if r is None or r["padre_id"] is None:
                 return None

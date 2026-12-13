@@ -775,6 +775,11 @@ def righe_candidate(caso, part, per: Perimetro, accetta: Callable[[dict], bool],
     mappe = {a: leggi_mappa(v) for a, v in caso.db.execute(
         "SELECT a.sorgente_id, a.valore FROM sorgente_attributo a JOIN sorgente s ON s.sorgente_id = a.sorgente_id "
         "WHERE a.nome = ? AND s.padre_id = ? ORDER BY a.rowid", (ATTRIBUTO_BLOCCHI, part["sorgente_id"]))}
+    # file FAT/exFAT cancellati: affidabilità del contenuto assunto contiguo (`fat_cancellati`); i Bassa hanno cancellato = 2
+    # e restano fuori (contenuto forse di un altro file); i Media entrano con un avviso a ogni hit (vedi `principale`)
+    affidabilita = dict(caso.db.execute(
+        "SELECT a.sorgente_id, a.valore FROM sorgente_attributo a JOIN sorgente s ON s.sorgente_id = a.sorgente_id "
+        "WHERE a.nome = 'fat_affidabilita' AND s.padre_id = ?", (part["sorgente_id"],)).fetchall())
     scelte = []
     for r in caso.db.execute(sql, (part["sorgente_id"], dimensione_max, ATTRIBUTO_BLOCCHI)):
         if r["cancellato"] and not per.cancellati:
@@ -783,6 +788,7 @@ def righe_candidate(caso, part, per: Perimetro, accetta: Callable[[dict], bool],
             continue
         d = dict(r)
         d["_blocchi"] = mappe.get(r["sorgente_id"])
+        d["_affidabilita"] = affidabilita.get(r["sorgente_id"])
         if r["cancellato"] == 2 and not d["_blocchi"]:
             continue
         if accetta(d):
@@ -930,6 +936,10 @@ def principale(file_script: str, versione: str, definisci: Callable, accetta_fab
                         if imp.dimensione != r["dimensione"] and not r["cancellato"] and not membro:
                             es.avviso(f"letti {imp.dimensione} byte, attesi {r['dimensione']}", sorgente_id=r["sorgente_id"],
                                       dove=r["percorso"])
+                        if r["cancellato"] and r.get("_affidabilita") == "Media":
+                            es.avviso("file cancellato FAT/exFAT recuperato assumendo cluster contigui: affidabilità Media, "
+                                      "contenuto da verificare (continuità o frammentazione presunta)",
+                                      sorgente_id=r["sorgente_id"], dove=r["percorso"])
                         try:
                             scrivi(es, caso, tipi, r, r["sorgente_id"], ris, imp)
                             if imp.completo and not r["cancellato"] and not membro:   # per i membri l'hash lo ha già salvato `archivi`

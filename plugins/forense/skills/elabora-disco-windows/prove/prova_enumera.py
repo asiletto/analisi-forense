@@ -125,6 +125,37 @@ class ProvaEnumera(unittest.TestCase):
         r = json.loads(out)
         self.assertEqual((r["file"], r["cartella"], r["ads"]), (1, 1, 0))
 
+    def test_volume_fat_date_e_cancellati(self):
+        # FAT: date in ora locale (senza fuso: colonne UTC vuote), cancellato analizzato (qui: cluster iniziale riusato = Bassa)
+        caso = casodb.apri(self.cartella)
+        caso.db.execute("UPDATE partizione SET file_system = 'FAT16', byte_cluster = 512 WHERE sigla = 'P1'")
+        caso.chiudi()
+        bf = self.base / "fat.txt"
+        bf.write_text(f"0|/nota.txt|5|r/rrwxrwxrwx|0|0|600|{T}|{T}|0|{T}\n"
+                      f"0|/_ancellato.doc (deleted)|9|r/rrwxrwxrwx|0|0|1000|{T}|{T}|0|{T}\n", encoding="utf-8")
+
+        class FatFinta(FakeImmagine):
+            def testo_istat(self, settore, voce):
+                return "Size: 1000\n\nSectors:\n100 101\n"
+
+            def testo_blkstat(self, settore, indirizzo):
+                return f"Sector: {indirizzo}\nAllocated\n"
+
+        orig = immagine.Immagine
+        immagine.Immagine = FatFinta
+        try:
+            codice, out, err = esegui(["--caso", str(self.cartella), "--partizione", "P1", "--bodyfile", str(bf)])
+        finally:
+            immagine.Immagine = orig
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual(r["fat"]["date"]["locale_senza_fuso"], 2)
+        self.assertEqual(r["fat"]["cancellati"]["Bassa"], 1)
+        caso = casodb.apri(self.cartella, sola_lettura=True)
+        riga = caso.db.execute("SELECT modificato_utc, cancellato FROM sorgente WHERE nome = '_ancellato.doc'").fetchone()
+        caso.chiudi()
+        self.assertEqual((riga[0], riga[1]), (None, 2))
+
     def test_rilancio_non_duplica(self):
         bf = self.base / "bodyfile.txt"
         bf.write_text(BODYFILE, encoding="utf-8")

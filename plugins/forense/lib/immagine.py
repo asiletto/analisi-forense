@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+import apfs_spazio
 import tempo
 
 STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls", "fiwalk",
@@ -231,7 +232,8 @@ def opzioni_fs(settore: int) -> list[str]:
 
 
 def _no_apfs(settore: int, comando: str) -> None:
-    """I comandi che lavorano sui blocchi (blkls...) non leggono i volumi APFS: errore chiaro invece di un offset errato."""
+    """I comandi che lavorano sui blocchi (blkls...) non leggono i volumi APFS: errore chiaro invece di un offset errato.
+    Lo spazio libero del contenitore si legge invece con `flusso_non_allocato` (bitmap e coda di liberazione dello spaceman)."""
     if isinstance(settore, SettoreApfs):
         raise ErroreImmagine(f"{comando} non supporta i volumi APFS (pool): spazio non allocato e slack non disponibili")
 
@@ -249,8 +251,9 @@ def analizza_pstat(testo: str) -> dict:
 
     Ogni volume: blocco (APSB Block Number, da dare a -B), uuid, nome, ruolo ('Data', 'System', 'Preboot',
     'Recovery', 'VM', 'No specific role'...), cifrato (bool), maiuscole (bool, il volume distingue maiuscole).
+    'liberi': gli intervalli di blocchi del contenitore liberi nel bitmap dello spaceman, [(primo, ultimo incluso)].
     """
-    r: dict = {"uuid": None, "dimensione_blocco": None, "n_blocchi": None, "volumi": []}
+    r: dict = {"uuid": None, "dimensione_blocco": None, "n_blocchi": None, "volumi": [], "liberi": []}
     corrente = None
     for riga in testo.splitlines():
         t = riga.lstrip("|+-> ").strip() if riga.startswith(("|", "+")) else riga.strip()
@@ -263,6 +266,10 @@ def analizza_pstat(testo: str) -> dict:
             corrente = None
             continue
         if corrente is None:
+            m = re.match(r"^\|?\s*0x([0-9a-fA-F]+)-0x([0-9a-fA-F]+)\s*$", riga)      # "Unallocated Container Blocks"
+            if m:
+                r["liberi"].append((int(m.group(1), 16), int(m.group(2), 16)))
+                continue
             m = re.match(r"^Container (\S+)", riga)
             if m:
                 r["uuid"] = m.group(1)
@@ -297,6 +304,40 @@ def volume_dati_apfs(volumi: list[dict]) -> int | None:
         if (v.get("ruolo") or "").lower() not in ("preboot", "recovery", "vm", "update", "system", "hardware", "xart"):
             return i
     return 0 if volumi else None
+
+
+_RE_ISTANTANEA = re.compile(r"^\[(\d+)\] (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?) \(([^()]*)\) ?(.*?)\s*$")
+
+
+def analizza_istantanee(testo: str) -> list[dict]:
+    """Le istantanee di un volume APFS dall'uscita di `fsstat -P apfs -B BLOCCO` (sezione "Snapshots").
+
+    Righe nel formato `[XID] AAAA-MM-GG HH:MM:SS.nnnnnnnnn (UTC) NOME [(dataless)]`. Restituisce, in ordine di xid crescente,
+    dizionari {xid, creata_utc (ISO, secondi), nome, dataless}. `xid` è l'identificativo da dare a `-S`. `fsstat` gira con
+    TZ=UTC: se l'etichetta del fuso non è UTC la data non è attendibile e l'istantanea ha `creata_utc` None.
+    Un'istantanea 'dataless' è registrata ma senza dati propri (non si può leggere)."""
+    elenco = []
+    in_sezione = False
+    for riga in testo.splitlines():
+        if riga.strip() == "Snapshots":
+            in_sezione = True
+            continue
+        if not in_sezione:
+            continue
+        m = _RE_ISTANTANEA.match(riga)
+        if not m:
+            if elenco and riga.strip() and not riga.startswith("---"):
+                break                       # fine della sezione
+            continue
+        nome = m.group(4)
+        dataless = nome.endswith("(dataless)")
+        if dataless:
+            nome = nome[:-len("(dataless)")].rstrip()
+        creata = None
+        if m.group(3).upper() in ("UTC", "GMT"):
+            creata = m.group(2)[:19].replace(" ", "T") + "Z"
+        elenco.append({"xid": int(m.group(1)), "creata_utc": creata, "nome": nome, "dataless": dataless})
+    return sorted(elenco, key=lambda i: i["xid"])
 
 
 def entropia(dati: bytes) -> float | None:
@@ -651,6 +692,57 @@ class RisultatoHash:
     entropia: float | None
 
 
+class _LettoreTratti:
+    """Legge in sequenza più tratti di settori di un'immagine (`img_cat`) come un unico flusso di byte."""
+
+    def __init__(self, img: "Immagine", settore: int, tratti: list[tuple[int, int]]):
+        self._img, self._base, self._tratti, self._i = img, settore, list(tratti), 0
+        self._p = None
+
+    def _avanza(self) -> bool:
+        self._chiudi_processo(True)
+        if self._i >= len(self._tratti):
+            return False
+        primo, ultimo = self._tratti[self._i]
+        self._i += 1
+        inizio = ["-s", str(self._base + primo)] if self._base + primo else []        # img_cat rifiuta "-s 0"
+        self._p = subprocess.Popen(["img_cat", *inizio, "-e", str(self._base + ultimo), self._img._img],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_AMBIENTE)
+        return True
+
+    def _chiudi_processo(self, controlla: bool) -> None:
+        p, self._p = self._p, None
+        if p is None:
+            return
+        terminato = p.poll() is None
+        if terminato:
+            p.kill()
+        err = p.stderr.read() if p.stderr else b""
+        p.stdout.close()
+        p.stderr.close()
+        codice = p.wait()
+        if controlla and not terminato and codice != 0:
+            raise ErroreImmagine(f"img_cat è uscito con {codice}: {err.decode('utf-8', 'replace').strip()[:300]}")
+
+    def read(self, n: int = -1) -> bytes:
+        pezzi: list[bytes] = []
+        mancano = n
+        while n < 0 or mancano > 0:
+            if self._p is None and not self._avanza():
+                break
+            b = self._p.stdout.read(mancano if n >= 0 else _BLOCCO)
+            if not b:
+                self._p.wait()                      # fine del tratto: il codice di uscita è definitivo
+                self._chiudi_processo(True)
+                continue
+            pezzi.append(b)
+            mancano -= len(b)
+        return b"".join(pezzi)
+
+    def chiudi(self) -> None:
+        self._chiudi_processo(False)
+
+
 class Immagine:
     """Un'immagine di disco (E01, raw, VMDK, VHD...) aperta in sola lettura con Sleuth Kit."""
 
@@ -724,6 +816,42 @@ class Immagine:
         """I volumi del contenitore APFS che inizia a `settore` (da `pstat`): vedi `analizza_pstat`."""
         return analizza_pstat(str(_esegui(["pstat", "-o", str(int(settore)), self._img], tempo_max=300)))
 
+    def istantanee_apfs(self, settore: int) -> list[dict]:
+        """Le istantanee del volume APFS `settore` (un `SettoreApfs`, senza istantanea): vedi `analizza_istantanee`.
+        Lista vuota se il volume non ne ha (`fsstat` stampa la sezione "Snapshots" solo se ci sono)."""
+        base = SettoreApfs(int(settore), settore.blocco)
+        return analizza_istantanee(str(_esegui(["fsstat", *opzioni_fs(base), self._img], tempo_max=600)))
+
+    def spazio_libero_apfs(self, settore: int, byte_settore: int = 512) -> tuple["apfs_spazio.SpazioLibero", list[str]]:
+        """Lo spazio libero del contenitore APFS che inizia a `settore`: bitmap dello spaceman (`pstat`) più coda di liberazione
+        (letta dai blocchi del contenitore, `apfs_spazio`). Restituisce (SpazioLibero, avvisi): se la coda non è leggibile
+        si usa il solo bitmap e l'avviso lo dice. Il risultato è in memoria per l'istanza (stesso contenitore, stesso esito)."""
+        chiave = (int(settore), byte_settore)
+        memo = self.__dict__.setdefault("_spazio_apfs", {})
+        if chiave in memo:
+            return memo[chiave]
+        pool = self.volumi_apfs(int(settore))
+        dim = pool.get("dimensione_blocco")
+        if not dim:
+            raise ErroreImmagine("dimensione del blocco APFS non letta da pstat")
+        avvisi: list[str] = []
+        cache: dict[tuple[int, int], bytes] = {}
+
+        def leggi(offset: int, lunghezza: int) -> bytes:
+            if (offset, lunghezza) not in cache:
+                primo = int(settore) + offset // byte_settore
+                cache[(offset, lunghezza)] = self.settori(primo, primo + max(1, lunghezza // byte_settore) - 1)[:lunghezza]
+            return cache[(offset, lunghezza)]
+
+        coda = []
+        try:
+            coda = apfs_spazio.coda_di_liberazione(leggi)
+        except (apfs_spazio.ErroreSpazio, ErroreImmagine, struct.error) as e:
+            avvisi.append(f"coda di liberazione dello spaceman non letta ({e}): solo i blocchi liberi del bitmap")
+        spazio = apfs_spazio.SpazioLibero(apfs_spazio.unisci(pool["liberi"], coda, pool.get("n_blocchi")), dim)
+        memo[chiave] = (spazio, avvisi)
+        return memo[chiave]
+
     def file_system(self, settore: int) -> dict[str, str] | None:
         """Tipo, etichetta, seriale e dimensione del cluster (da fsstat); None se il file system non è riconosciuto."""
         try:
@@ -758,6 +886,15 @@ class Immagine:
         """Il blocco `blocco` del journal (`jcat`), numerato dall'inizio del journal (0 = superblocco del journal)."""
         arg = ["jcat", "-o", str(settore), self._img] + ([str(inode_giornale)] if inode_giornale else []) + [str(blocco)]
         return bytes(_esegui(arg, dati=True, tempo_max=300))
+
+    def testo_istat(self, settore: int, voce: int | str) -> str:
+        """L'uscita di `istat` su una voce (FAT/exFAT: date della voce di cartella e settori che `icat` leggerebbe)."""
+        return str(_esegui(["istat", *opzioni_fs(settore), self._img, str(voce)], tempo_max=120))
+
+    def testo_blkstat(self, settore: int, indirizzo: int) -> str:
+        """L'uscita di `blkstat` su un indirizzo (FAT/exFAT: il settore è allocato o no)."""
+        _no_apfs(settore, "blkstat")
+        return str(_esegui(["blkstat", *opzioni_fs(settore), self._img, str(indirizzo)], tempo_max=120))
 
     def settori(self, primo: int, ultimo: int) -> bytes:
         """I settori da `primo` a `ultimo` (inclusi, numerati dall'inizio dell'immagine) in memoria (`img_cat`)."""
@@ -848,7 +985,7 @@ class Immagine:
             if not terminato and codice != 0:
                 raise ErroreImmagine(f"{argomenti[0]} è uscito con {codice}: {err.decode('utf-8', 'replace').strip()[:300]}")
 
-    def flusso_non_allocato(self, settore: int) -> "contextmanager":
+    def flusso_non_allocato(self, settore: int, byte_settore: int = 512) -> "contextmanager":
         """Flusso dei soli blocchi NON allocati del volume (`blkls`), concatenati, in sola lettura.
 
         blkls emette i cluster liberi uno dopo l'altro: un file cancellato i cui cluster sono ancora
@@ -858,9 +995,23 @@ class Immagine:
 
             with img.flusso_non_allocato(settore) as f:
                 blocco = f.read(1 << 20)
+
+        Su un volume APFS `blkls` non funziona: il flusso è quello dei blocchi liberi del CONTENITORE (condiviso da tutti i
+        volumi), cioè bitmap dello spaceman più coda di liberazione (`spazio_libero_apfs`), letti con `img_cat`.
         """
-        _no_apfs(settore, "blkls")
+        if isinstance(settore, SettoreApfs):
+            spazio, _ = self.spazio_libero_apfs(settore, byte_settore)
+            return self._flusso_tratti(int(settore), spazio.tratti_byte(byte_settore))
         return self._flusso_comando(["blkls", "-o", str(settore), self._img])
+
+    @contextmanager
+    def _flusso_tratti(self, settore: int, tratti: list[tuple[int, int]]) -> Iterator:
+        """Flusso (`.read(n)`) dei tratti di settori `(primo, ultimo)` relativi a `settore`, uno dopo l'altro, con `img_cat`."""
+        lettore = _LettoreTratti(self, settore, tratti)
+        try:
+            yield lettore
+        finally:
+            lettore.chiudi()
 
     def flusso_slack(self, settore: int) -> "contextmanager":
         """Flusso dello spazio di slack dei file del volume (`blkls -s`): la coda non usata dell'ultimo cluster di ogni file."""

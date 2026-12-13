@@ -41,6 +41,8 @@ class FakeImmagine:
     info_finte = {}
     apfs_per_settore = {}          # settore_inizio -> uscita di immagine.analizza_pstat (contenitore APFS)
     pstat_solleva = False
+    istantanee_per_blocco = {}     # blocco del volume APFS -> lista di istantanee (come immagine.analizza_istantanee)
+    istantanee_sollevano = False
 
     def __init__(self, percorso):
         self.percorso = Path(percorso)
@@ -61,6 +63,11 @@ class FakeImmagine:
         if FakeImmagine.pstat_solleva:
             raise immagine.ErroreImmagine("pstat guasto (simulato)")
         return FakeImmagine.apfs_per_settore[settore]
+
+    def istantanee_apfs(self, settore):
+        if FakeImmagine.istantanee_sollevano:
+            raise immagine.ErroreImmagine("fsstat guasto (simulato)")
+        return list(FakeImmagine.istantanee_per_blocco.get(settore.blocco, []))
 
     def file_system(self, settore):
         if FakeImmagine.fs_solleva:
@@ -96,6 +103,8 @@ def partizioni_standard():
     FakeImmagine.formato_per_settore = {}
     FakeImmagine.apfs_per_settore = {}
     FakeImmagine.pstat_solleva = False
+    FakeImmagine.istantanee_per_blocco = {}
+    FakeImmagine.istantanee_sollevano = False
 
 
 def esegui(argv, con_fake=True):
@@ -289,6 +298,37 @@ class ProvaCreaCaso(unittest.TestCase):
         r = json.loads(out)
         self.assertEqual(r["n_errori"], 1)                                   # registrato, il caso resta creato
         self.assertEqual([p["sigla"] for p in r["partizioni"]], ["P1"])
+
+    def test_apfs_istantanee_registrate_come_copie_shadow(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 8000, 512, "disk image")]
+        FakeImmagine.fs_per_settore = {40: None}
+        FakeImmagine.apfs_per_settore = {40: self._pool((10, "Sistema", "System", False), (20, "Dati", "Data", False),
+                                                        (30, "Cifrato", "No specific role", True))}
+        FakeImmagine.istantanee_per_blocco = {20: [
+            {"xid": 12, "creata_utc": "2026-12-13T21:40:00Z", "nome": "com.apple.TimeMachine.local", "dataless": False},
+            {"xid": 7, "creata_utc": None, "nome": "prima", "dataless": True}]}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        righe = caso.db.execute("SELECT c.numero, c.identificativo, c.creata_utc, p.sigla FROM copia_shadow c "
+                                "JOIN partizione p USING(partizione_id) ORDER BY c.numero").fetchall()
+        # numero 1 = la più vecchia (xid 7); nessuna istantanea per il volume di sistema né per quello cifrato
+        self.assertEqual([tuple(r) for r in righe], [(1, "apfs-xid:7", None, "P1V2"), (2, "apfs-xid:12", "2026-12-13T21:40:00Z", "P1V2")])
+        sid = caso.db.execute("SELECT sorgente_id FROM copia_shadow WHERE numero = 2").fetchone()[0]
+        self.assertEqual((caso.attributo(sid, "apfs_xid"), caso.attributo(sid, "apfs_nome")), ("12", "com.apple.TimeMachine.local"))
+        self.assertEqual(caso.db.execute("SELECT tipo, copia_shadow FROM sorgente WHERE sorgente_id = ?", (sid,)).fetchone()[:], ("copia_shadow", 2))
+        caso.chiudi()
+
+    def test_apfs_istantanee_illeggibili_non_fermano(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 40, 8000, 512, "disk image")]
+        FakeImmagine.fs_per_settore = {40: None}
+        FakeImmagine.apfs_per_settore = {40: self._pool((20, "Dati", "Data", False))}
+        FakeImmagine.istantanee_sollevano = True
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual((r["n_errori"], r["chiavi"]["partizione_principale"]), (1, "P1V1"))
+        self.assertEqual(r["copie_shadow"], [])
 
     # ---- contenitori e volumi da preparare prima
     def test_immagine_qcow2_si_ferma(self):

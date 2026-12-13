@@ -119,6 +119,8 @@ Per ogni domanda, nell'ordine:
 
 Modello e controlli finali in [references/report.md](references/report.md). In breve: riepilogo in testa, avvisi sull'orologio in testa, tabella domanda/risposta/fonte, sequenza, elenchi, limiti, uso dell'IA. Prima di chiudere: rileggere il registro (fa fede lui per "ho provato N volte"), ricontare gli elenchi, ricalcolare gli hash delle evidenze, registrare l'hash del report, rileggere [references/errori.md](references/errori.md).
 
+Con un caso elaborato (`/forense:elabora-disco-windows`) una **bozza della relazione è generabile con `relazione.py`** (reperti, avvisi sull'orologio, schede fisse, elenchi, timeline essenziale, limiti): è un punto di partenza, **da verificare** fatto per fatto sull'evidenza e da completare (segnaposto `[DA COMPILARE]`, sintesi, risposte, uso dell'IA) prima di chiuderla.
+
 ### 8. Dopo il report
 
 Se è un'esercitazione con soluzioni pubblicate: si aprono solo dopo che il report è chiuso e il suo hash è registrato, altrimenti il confronto non misura nulla; e prima di confrontare si verifica che la soluzione riguardi la stessa immagine. In ogni caso conviene annotare gli errori commessi (causa e rimedio, una riga ciascuno) in un file di lezioni tenuto dall'utente: è da note così che viene questa skill.

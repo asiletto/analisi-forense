@@ -28,11 +28,17 @@ strumenti forensi, fuori dalla cartella di lavoro protetta dall'antivirus.
 
 L'offset nel flusso del **non allocato** e dello **slack** non è l'offset fisico sul disco: `blkls` salta i
 cluster allocati e concatena i liberi. Per risalire al settore fisico serve `blkcalc`: lo fa da solo il parser
-(`lib/attribuzione.py`, campi `Blocco Volume`, `Stato Blocco`, `Inode Proprietario`, `File Proprietario`, `Attribuzione`; vedi SKILL.md). L'offset nel **pagefile**
+(`lib/attribuzione.py`, campi `Blocco Volume`, `Stato Blocco`, `Inode Proprietario`, `File Proprietario`, `Attribuzione`, `Xid Liberazione` (solo APFS); vedi SKILL.md). L'offset nel **pagefile**
 e in **hiberfil** è invece l'offset dentro quel file, identico a quello che lo strumento di riferimento scrive come `File Offset N`.
 
 La capacità di leggere questi flussi è in `lib/immagine.py`: `flusso_non_allocato(settore)`,
 `flusso_slack(settore)` (entrambi via `blkls`), e `flusso(settore, voce_mft)` (via `icat`, già esistente).
+
+**APFS.** `blkls` non legge i pool: il flusso del non allocato di un volume APFS è lo **spazio libero del contenitore**
+(condiviso da tutti i volumi), letto con `img_cat` dagli intervalli di blocchi liberi del bitmap dello spaceman (`pstat`) più
+quelli della **coda di liberazione** dello spaceman, letta direttamente dai blocchi (`lib/apfs_spazio.py`): un file appena
+cancellato sta quasi sempre lì, ancora marcato allocato nel bitmap. L'offset nel flusso si riporta al blocco del contenitore
+(nessuno strumento da lanciare); lo slack non è disponibile.
 
 ## Firme e confini
 

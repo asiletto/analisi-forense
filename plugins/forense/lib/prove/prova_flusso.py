@@ -296,6 +296,9 @@ class ProvaPrincipale(unittest.TestCase):
         f("Users/mario/Documents/rotto-canc.txt", 40, cancellato=1)
         f("Users/mario/Documents/scriviko.txt", 40)
         f("Users/mario/Documents/cancellato-ok.txt", 40, cancellato=1)
+        # file FAT/exFAT cancellati: Media entra con un avviso, Bassa (cancellato = 2) resta fuori (lib/fat_cancellati.py)
+        caso.attributo_sorgente(f("Users/mario/Documents/fat-media.txt", 40, cancellato=1), "fat_affidabilita", "Media")
+        caso.attributo_sorgente(f("Users/mario/Documents/fat-bassa.txt", 40, cancellato=2), "fat_affidabilita", "Bassa")
         f("Windows/System32/fuori.txt", 40)                      # fuori dall'ambito predefinito
         # un membro di archivio
         arch = f("Users/mario/Documents/arch.zip", 500)
@@ -337,6 +340,16 @@ class ProvaPrincipale(unittest.TestCase):
         self.assertIn("avviso", liv)                             # cancellato non leggibile / byte attesi
         self.assertTrue(any("record non scritto" in m for m in messaggi))
         self.assertTrue(any("letti" in m for m in messaggi))
+
+    def test_cancellati_fat_affidabilita(self):
+        self.assertEqual(self._esegui("--ambito", "FAT"), 0)
+        caso = casodb.apri(self.caso_dir, sola_lettura=True)
+        avvisi = [r[0] for r in caso.db.execute("SELECT dove FROM errore WHERE messaggio LIKE '%affidabilità Media%'")]
+        hit = [r[0] for r in caso.db.execute("SELECT s.percorso FROM posizione p JOIN sorgente s USING(sorgente_id)")]
+        caso.chiudi()
+        self.assertEqual(avvisi, ["Users/mario/Documents/fat-media.txt"])
+        self.assertIn("Users/mario/Documents/fat-media.txt", hit)
+        self.assertNotIn("Users/mario/Documents/fat-bassa.txt", hit)
 
     def test_opzioni_di_ambito(self):
         self.assertEqual(self._esegui("--tutto-il-volume", "--senza-cancellati", "--limite-file", "3"), 0)

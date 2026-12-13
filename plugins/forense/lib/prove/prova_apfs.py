@@ -140,12 +140,12 @@ class ProvaSettore(unittest.TestCase):
                          ["-o", "0", "-P", "apfs", "-B", "107", "-S", "12"])
 
     def test_blkls_non_supportato(self):
+        """Lo slack non c'è su APFS (errore chiaro). Lo spazio libero invece si legge dal contenitore (prova_apfs_spazio.py)."""
         img = immagine.Immagine(__file__)
         s = immagine.SettoreApfs(40, 413)
-        for f in (img.flusso_non_allocato, img.flusso_slack):
-            with self.assertRaises(immagine.ErroreImmagine) as c:
-                f(s)
-            self.assertIn("APFS", str(c.exception))
+        with self.assertRaises(immagine.ErroreImmagine) as c:
+            img.flusso_slack(s)
+        self.assertIn("APFS", str(c.exception))
 
 
 class ProvaComandi(unittest.TestCase):

@@ -17,6 +17,7 @@
   firma: il caso non si crea e il messaggio riporta il comando esatto di `prepara-immagine.py` che produce il raw.
 - Un contenitore APFS (macOS: partizione GPT Apple APFS o volume nudo con magic NXSB) è elencato con `pstat`: ogni volume
   diventa una partizione P<n>V<k> (es. P2V1 Macintosh HD, P2V2 Data) e il volume Data è il principale.
+  Le istantanee di ogni volume (fsstat, sezione Snapshots) sono registrate come le copie shadow (tabella copia_shadow).
 - Rilanciato su un caso esistente aggiorna ciò che manca senza duplicare nulla.
 """
 import argparse
@@ -29,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import casodb      # noqa: E402
 import immagine    # noqa: E402
+import istantanee_apfs  # noqa: E402
 import tempo       # noqa: E402
 
 
@@ -109,6 +111,11 @@ def aggiungi_volumi_apfs(caso, es, img, p, sorgente_contenitore: int, migliore: 
                       f"The Sleuth Kit non lo apre senza chiave")
         elif k - 1 == scelto and p.n_settori > migliore.get(1, (0, ""))[0]:
             migliore[1] = (p.n_settori, sigla)
+        if not v["cifrato"]:
+            try:       # istantanee del volume: registrate come le copie shadow (tabella copia_shadow), elaborate da istantanee-apfs.py
+                istantanee_apfs.registra(caso, caso.partizione(sigla), img)
+            except Exception as e:
+                es.errore(f"istantanee APFS di {sigla} non lette (fsstat)", eccezione=e)
     return sigle
 
 

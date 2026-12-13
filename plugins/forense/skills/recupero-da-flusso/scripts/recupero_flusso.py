@@ -587,7 +587,9 @@ def _campi_attribuzione() -> list:
             Campo("Attribuzione", "testo", in_impronta=False, descrizione=d),
             Campo("Inode Proprietario", "intero", in_impronta=False, descrizione=d),
             Campo("File Proprietario", "testo", in_impronta=False, descrizione=d),
-            Campo("Metodo Attribuzione", "testo", in_impronta=False, descrizione=d)]
+            Campo("Metodo Attribuzione", "testo", in_impronta=False, descrizione=d),
+            Campo("Xid Liberazione", "intero", in_impronta=False,
+                  descrizione="campo nostro: APFS, transazione (xid) che ha liberato il blocco, dalla coda di liberazione dello spaceman")]
 
 
 def _campi(tipo: str) -> list:
@@ -677,7 +679,8 @@ def sorgenti_di_carving(caso, part, args) -> list[dict]:
     if not args.senza_non_allocato:
         sid = _sorgente_grezza(caso, part, "non_allocato", "spazio non allocato")
         elenco.append({"chiave": "non-allocato", "etichetta": "non_allocato", "sorgente_id": sid,
-                       "dimensione": None, "apri": (lambda img=img, s=settore: img.flusso_non_allocato(s))})
+                       "dimensione": None, "apri": (lambda img=img, s=settore, b=part["byte_settore"]: img.flusso_non_allocato(s, b))
+                       if hasattr(settore, "blocco") else (lambda img=img, s=settore: img.flusso_non_allocato(s))})
     for nome in ("pagefile.sys", "swapfile.sys", "hiberfil.sys"):
         if nome == "pagefile.sys" and args.senza_pagefile:
             continue
@@ -783,11 +786,24 @@ def main(argv=None) -> int:
                     rimasti += 1
                     continue
                 es.conta_ingresso()
-                if hasattr(settore, "blocco") and s["chiave"] in ("non-allocato", "slack"):   # volume APFS (immagine.SettoreApfs)
-                    # blkls non legge i volumi APFS (pool): lo spazio libero e lo slack non sono accessibili così
-                    es.avviso(f"sorgente {s['chiave']} non disponibile su un volume APFS (blkls non lo supporta)",
+                apfs = hasattr(settore, "blocco")                       # volume APFS (immagine.SettoreApfs)
+                spazio_apfs = None
+                if apfs and s["chiave"] == "slack":
+                    # APFS alloca a blocchi interi e Sleuth Kit non espone lo slack dei file: sorgente non disponibile
+                    es.avviso("sorgente slack non disponibile su un volume APFS (nessuno slack esposto da Sleuth Kit)",
                               sorgente_id=s["sorgente_id"])
+                    completati.add(s["chiave"])
                     continue
+                if apfs and s["chiave"] == "non-allocato":
+                    try:
+                        spazio_apfs, avvisi_spazio = immagine.Immagine(immagine_path).spazio_libero_apfs(settore, part["byte_settore"])
+                    except immagine.ErroreImmagine as e:
+                        es.errore("spazio libero del contenitore APFS non leggibile", sorgente_id=s["sorgente_id"],
+                                  dove=s["chiave"], eccezione=e)
+                        completati.add(s["chiave"])
+                        continue
+                    for a in avvisi_spazio:
+                        es.avviso(a, sorgente_id=s["sorgente_id"])
                 da = progresso.get(s["chiave"], 0)
                 prog = {"offset": da}
                 interrotta = {"v": False}
@@ -801,10 +817,14 @@ def main(argv=None) -> int:
                 attribuire = args.attribuzione != "no" and s["chiave"] in attribuzione.FLUSSI
                 in_attesa: list[Ritrovamento] = []
 
-                def scarica(s=s, attribuire=attribuire, in_attesa=in_attesa):
+                def scarica(s=s, attribuire=attribuire, in_attesa=in_attesa, spazio_apfs=spazio_apfs):
                     """Scrive i riscontri accumulati, attribuiti al blocco e al file proprietario (un'interrogazione per gruppo)."""
                     esiti = [None] * len(in_attesa)
-                    if attribuire and in_attesa:
+                    if attribuire and in_attesa and spazio_apfs is not None:
+                        esiti, rep = attribuzione.attribuisci_apfs(spazio_apfs, [r.offset for r in in_attesa])
+                        totali_attr["richieste"] += rep.richieste
+                        totali_attr["attribuiti"] += rep.attribuiti
+                    elif attribuire and in_attesa:
                         esiti, rep = attribuzione.attribuisci(immagine_path, settore, [(s["chiave"], r.offset) for r in in_attesa],
                                                               modo=args.attribuzione, massimo=max(0, args.max_attribuzioni))
                         totali_attr["richieste"] += rep.richieste

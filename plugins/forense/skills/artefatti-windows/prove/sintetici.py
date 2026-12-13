@@ -153,9 +153,12 @@ def crea_fat(file: dict[str, bytes], cancellati: frozenset = frozenset(), data=(
 
 
 def crea_caso(cartella: Path, immagine: Path) -> Path:
-    """Crea e enumera un caso sull'immagine sintetica. Restituisce la cartella del caso."""
+    """Crea e enumera un caso sull'immagine sintetica. Restituisce la cartella del caso.
+
+    Il volume FAT sintetico ha l'orologio in UTC: si dichiara `--fuso UTC` (le date FAT sono ora locale del dispositivo e
+    senza fuso le colonne UTC restano vuote: vedi lib/fat_cancellati.py)."""
     caso = cartella / "caso"
-    for script, argv in (("crea-caso.py", ["--caso", str(caso), "--immagine", str(immagine)]),
+    for script, argv in (("crea-caso.py", ["--caso", str(caso), "--immagine", str(immagine), "--fuso", "UTC"]),
                          ("enumera.py", ["--caso", str(caso), "--partizione", "P1"])):
         r = subprocess.run(["uv", "run", str(SCRIPT_ORCH / script)] + argv, capture_output=True, text=True)
         if r.returncode != 0:

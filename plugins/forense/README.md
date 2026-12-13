@@ -10,7 +10,7 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 |---|---|
 | `/forense:elabora-disco-windows` | elaborare un'immagine (Windows **o Linux**: il motore è generico), fare la timeline, cercare in un caso, calcolare hash, collaudare contro lo strumento di riferimento |
 | `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; QCOW2/LUKS1/LUKS2/LVM preparati con `prepara-immagine.py`, XFS/Btrfs da convertire prima |
-| `/forense:elabora-disco-macos` | disco macOS (contenitore APFS): volumi elencati con `pstat` e registrati come partizioni `P<n>V<k>`, volume Data come principale; `enumera`, estrazione e lettura in flusso con `-P apfs -B`. Niente FileVault, carving né istantanee automatiche |
+| `/forense:elabora-disco-macos` | disco macOS (contenitore APFS): volumi elencati con `pstat` e registrati come partizioni `P<n>V<k>`, volume Data come principale; `enumera`, estrazione e lettura in flusso con `-P apfs -B`. istantanee APFS come le copie shadow (`istantanee-apfs.py`, timeline `--ambiente snap`), carving dello spazio libero del contenitore (bitmap più coda di liberazione). Niente FileVault né slack |
 | `/forense:artefatti-macos` | i 6 parser macOS: sistema e nome del computer, account (senza hash), cronologie zsh/bash, LaunchAgents/LaunchDaemons, app installate, Wi-Fi (senza password) |
 | `/forense:artefatti-windows` | sapere quali artefatti sono coperti, lanciare un parser da solo, aggiungerne uno |
 | `/forense:artefatti-linux` | i 10 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti, file cancellati su ext3/4 recuperati dal journal) |
@@ -50,6 +50,7 @@ uv run $S/cerca.py --caso ~/casi/prova finestra 2024-03-05T09:30 2024-03-05T10:0
 uv run $S/timeline.py --caso ~/casi/prova --da 2024-03-05 --a 2024-03-06 --uscita timeline.csv
 uv run $S/hash-file.py --caso ~/casi/prova --cartelle-utente
 uv run $S/hash-noti.py --caso ~/casi/prova --base NSRLFile.txt   # marca i file noti (NSRL, md5sum…); poi cerca.py --senza-noti
+uv run $S/relazione.py --caso ~/casi/prova --uscita ~/casi/prova/relazione/relazione.md   # bozza di relazione da verificare
 uv run $S/collauda.py --caso ~/casi/prova --riferimento /percorso/Case.mfdb --tipo "Prefetch Files - Windows 8/10/11"   # tabella completa per tipo; con --tipo, campo per campo
 ```
 
@@ -111,7 +112,8 @@ plugins/forense/
 | Deduplica, indice di ricerca, timeline | fatti |
 | Disco Linux ext2/3/4 (10 parser Linux) | fatto; provato su un disco Debian 12, su una partizione Kali e sul disco da 80 GB di un server cloud Ubuntu (circa 500 000 file, 5,8 milioni di hit, 43 minuti, nessuna fase fallita); recupero dei cancellati ext3/4 verificato su immagini sintetiche (SHA-256 identici) |
 | Telefono Android (5 parser) | fatto; provato su un'acquisizione Android 13 parziale (messaggi, chiamate, contatti, Wi-Fi, Bluetooth, Chrome/Edge, Firefox, uso delle app protobuf V2: 3 647 riepiloghi e 13 112 eventi); account e dispositivo solo su dati sintetici; Samsung Internet non verificato su un telefono reale |
-| Disco macOS APFS (6 parser) | fatto; provato su un'immagine APFS sintetica con file noti (SHA-256 identici) e su due immagini di prova pubbliche (una con volume cifrato, solo riconosciuto); non provato su un Mac reale con più volumi |
+| Disco macOS APFS (6 parser) | fatto; provato su un'immagine APFS sintetica con file noti (SHA-256 identici) e su due immagini di prova pubbliche (una con volume cifrato, solo riconosciuto); carving dei file appena cancellati verificato con SHA-256; istantanee solo su dati sintetici; non provato su un Mac reale con più volumi |
+| Volumi FAT12/16/32 ed exFAT | fatto; cancellati su immagini sintetiche FAT16, FAT32 ed exFAT: SHA-256 identici o affidabilità Bassa (frammentati, sovrascritti), date exFAT con lo scostamento UTC, date FAT convertite solo con il fuso noto |
 | Browser Chromium, Firefox e Tor Browser, carving, archivi annidati | fatti; Firefox provato su due profili reali (Linux e Tor Browser su Windows) |
 | Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e preparati in raw da `prepara-immagine.py` (librerie libyal; LUKS2 con un lettore Python, SHA-256 identico a cryptsetup; VDI con `qemu-img`); provato su immagini di prova pubbliche |
 | Dump di RAM (Volatility 3) | fatto: 18 tipi (processi, rete, servizi, malfind, bash, DLL, handle, registro, file, ambiente, SID, sessioni, moduli, file aperti, rootkit); provato su dump Windows 7, Windows 10 (19041, crash dump: stessi processi e connessioni di Volatility diretto) e Linux Debian 12; i Linux ARM sono rifiutati con un errore chiaro |

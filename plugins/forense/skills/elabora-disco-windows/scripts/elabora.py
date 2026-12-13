@@ -17,7 +17,8 @@ Fasi, nell'ordine:
   enumera          elenco del file system nella tabella sorgente (saltata se già fatta)
   estrai-sistema   copia in CASO/estratti/ i file di sistema ammessi (riprende: salta ciò che c'è già)
   copie-shadow     apre ogni copia shadow come volume, ne enumera il file system in `sorgente` e ne estrae in
-                   CASO/estratti/P<n>-VSS<k>/ i file ammessi diversi dal vivo e dalle copie precedenti (copie-shadow.py)
+                   CASO/estratti/P<n>-VSS<k>/ i file ammessi diversi dal vivo e dalle copie precedenti (copie-shadow.py).
+                   Su un volume APFS le copie sono le istantanee (P<n>V<k>-SNAP<k>, istantanee-apfs.py)
   parser           ogni parser attivo dei registri skills/*/parser.toml che trova i suoi file d'ingresso: sul volume
                    vivo (ambito P<n>) e su ogni cartella P<n>-VSS<k> (ambito P<n>-VSS<k>, con --copia-shadow k).
                    Ordine: rispetta `dopo` di parser.toml. Il fuso della macchina si ricava prima dal registro
@@ -47,6 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import casodb          # noqa: E402
+import istantanee_apfs  # noqa: E402
 import parser_comune   # noqa: E402
 import tempo           # noqa: E402
 
@@ -276,12 +278,13 @@ def main() -> int:
 
     # ---- copie-shadow
     if "copie-shadow" in attive:
-        copie = [r for r in caso.db.execute("SELECT numero FROM copia_shadow WHERE partizione_id = ? ORDER BY numero", (part["partizione_id"],))
+        copie = [r for r in caso.db.execute("SELECT numero, identificativo FROM copia_shadow WHERE partizione_id = ? ORDER BY numero",
+                                            (part["partizione_id"],))
                  if not args.copia_shadow or r["numero"] in args.copia_shadow]
         if not copie:
-            nota("copie-shadow", sigla, "senza ingresso", dettaglio="nessuna copia shadow rilevata")
+            nota("copie-shadow", sigla, "senza ingresso", dettaglio="nessuna istantanea APFS rilevata" if istantanee_apfs.volume_apfs(part) else "nessuna copia shadow rilevata")
         elif args.elenca:
-            fatte = [r["numero"] for r in copie if caso.gia_fatta("estrai-vss", None, f"{sigla}-VSS{r['numero']}")]
+            fatte = [r["numero"] for r in copie if caso.gia_fatta("estrai-vss", None, istantanee_apfs.sigla_copia(sigla, r["numero"], r["identificativo"]))]
             nota("copie-shadow", sigla, "da fare", dettaglio=f"{len(copie)} copie ({len(fatte)} già elaborate; il rilancio salta ciò che c'è)")
         else:
             arg = arg_base + sum((["--copia", str(r["numero"])] for r in copie), [])
@@ -290,7 +293,9 @@ def main() -> int:
             if {"copie-shadow", "tutto"} & set(args.rifai):
                 arg += ["--ricomincia"]
             caso.chiudi()
-            codice, r, err, durata = lancia(str(QUI / "copie-shadow.py"), arg, f"copie-shadow-{sigla}-uscita", con_uv=True)
+            # volume APFS: le istantanee (istantanee-apfs.py, stesse tabelle); NTFS: le copie shadow VSS (copie-shadow.py)
+            script_copie = "istantanee-apfs.py" if istantanee_apfs.volume_apfs(part) else "copie-shadow.py"
+            codice, r, err, durata = lancia(str(QUI / script_copie), arg, f"copie-shadow-{sigla}-uscita", con_uv=True)
             caso = casodb.apri(cartella)
             ex = [c.get("estrazione") or {} for c in r.get("copie", [])]
             nuovi = sum(e.get("estratti", 0) for e in ex)
@@ -320,10 +325,10 @@ def main() -> int:
             nota("fuso", "", "dipendenza", dettaglio="aggiunto registro-sistema: ricava il fuso della macchina per i parser che ne hanno bisogno")
         voci = ordina(voci)
         ambiti = [(sigla, radice, None)]
-        for r in caso.db.execute("SELECT numero FROM copia_shadow WHERE partizione_id = ? ORDER BY numero", (part["partizione_id"],)):
+        for r in caso.db.execute("SELECT numero, identificativo FROM copia_shadow WHERE partizione_id = ? ORDER BY numero", (part["partizione_id"],)):
             if args.copia_shadow and r["numero"] not in args.copia_shadow:
                 continue
-            nome_vss = f"{sigla}-VSS{r['numero']}"
+            nome_vss = istantanee_apfs.sigla_copia(sigla, r["numero"], r["identificativo"])
             if (caso.cartella_estratti / nome_vss).is_dir():
                 ambiti.append((nome_vss, caso.cartella_estratti / nome_vss, r["numero"]))
         # quando ogni file è stato estratto: un parser già fatto riparte se un suo ingresso è arrivato dopo

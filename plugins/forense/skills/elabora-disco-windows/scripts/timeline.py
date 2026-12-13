@@ -17,8 +17,10 @@ resta, per ogni contenuto identico, l'hit del volume vivo o della copia più vec
 --sorgente MODELLO (LIKE, ripetibile) tiene gli hit il cui file di origine corrisponde: 'Users/mario/%'.
 --utente NOME tiene gli hit di quell'utente: file di origine sotto Users/NOME/ oppure un campo con ruolo
 "utente" uguale a NOME (maiuscole indifferenti). Con --con-file-system vale anche per i file.
---ambiente vivo|cancellato|vss|vssN|carving tiene gli hit di quell'ambiente (vss = qualunque copia shadow);
---solo-vivo è un'abbreviazione di --ambiente vivo.
+--ambiente vivo|cancellato|vss|vssN|snap|snapN|carving tiene gli hit di quell'ambiente (vss = qualunque copia shadow di
+Windows; snap = qualunque istantanea APFS, snapN = la numero N: i suoi file hanno il numero in `sorgente.copia_shadow`);
+--solo-vivo è un'abbreviazione di --ambiente vivo. Le righe che vengono da un'istantanea APFS hanno in `sorgente`
+il suffisso " [istantanea APFS N]" e, quelle del file system, " | istantanea APFS N (xid X)" nel riepilogo.
 
 Colonne: data_utc, artefatto, evento (nome del campo data), riepilogo (primi campi dell'hit),
 sorgente (file di origine), hit_id, recuperato (1 = da copia shadow o carving),
@@ -35,6 +37,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import casodb      # noqa: E402
 import tempo       # noqa: E402
+
+
+# Le istantanee APFS stanno nella tabella `copia_shadow` come le copie VSS, con identificativo `apfs-xid:XID` (lib/istantanee_apfs.py).
+# Il file di un'istantanea ha come padre la sorgente 'copia_shadow' della riga.
+_E_APFS_HIT = "EXISTS (SELECT 1 FROM copia_shadow cs WHERE cs.sorgente_id = s.padre_id AND cs.identificativo LIKE 'apfs-xid:%')"
+_N_APFS_HIT = ("SELECT cs.numero FROM posizione p JOIN sorgente s ON s.sorgente_id = p.sorgente_id JOIN copia_shadow cs "
+               "ON cs.sorgente_id = s.padre_id WHERE p.hit_id = t.hit_id AND p.ordine = 0 AND cs.identificativo LIKE 'apfs-xid:%'")
+_DA_FS = "FROM sorgente sf JOIN copia_shadow cs ON cs.sorgente_id = sf.padre_id WHERE sf.sorgente_id = v_timeline_file.sorgente_id"
+_E_APFS_FS = f"EXISTS (SELECT 1 {_DA_FS} AND cs.identificativo LIKE 'apfs-xid:%')"
+_XID_FS = f"(SELECT substr(cs.identificativo, 10) {_DA_FS})"
 
 
 def istante(testo: str | None, nome: str):
@@ -102,13 +114,18 @@ def main() -> int:
         elif amb == "carving":
             dove.append("t.meccanismo = 'carving'")
         elif amb == "vss":
-            dove.append(posizione.format("s.copia_shadow IS NOT NULL"))
+            dove.append(posizione.format("s.copia_shadow IS NOT NULL AND NOT " + _E_APFS_HIT))
         elif amb.startswith("vss") and amb[3:].isdigit():
-            dove.append(posizione.format("s.copia_shadow = ?")); arg.append(int(amb[3:]))
+            dove.append(posizione.format("s.copia_shadow = ? AND NOT " + _E_APFS_HIT)); arg.append(int(amb[3:]))
+        elif amb == "snap":
+            dove.append(posizione.format(_E_APFS_HIT))
+        elif amb.startswith("snap") and amb[4:].isdigit():
+            dove.append(posizione.format("s.copia_shadow = ? AND " + _E_APFS_HIT)); arg.append(int(amb[4:]))
         else:
-            raise casodb.ErroreCaso("--ambiente: vivo, cancellato, vss, vssN o carving")
+            raise casodb.ErroreCaso("--ambiente: vivo, cancellato, vss, vssN, snap, snapN o carving")
     vista = "v_timeline_unica" if args.senza_duplicati else "v_timeline"
-    sql = ("SELECT t.data_utc, t.artefatto, t.evento, t.riepilogo, t.sorgente, t.hit_id, t.recuperato, t.data_locale "
+    sql = ("SELECT t.data_utc, t.artefatto, t.evento, t.riepilogo, t.sorgente || coalesce(' [istantanea APFS ' || (" + _N_APFS_HIT
+           + ") || ']', ''), t.hit_id, t.recuperato, t.data_locale "
            f"FROM {vista} t WHERE {' AND '.join(dove)}")
     argomenti = list(arg)
     if args.con_file_system and not args.solo_recuperati:
@@ -130,13 +147,18 @@ def main() -> int:
             elif amb == "cancellato":
                 dove_fs.append("copia_shadow IS NULL AND cancellato <> 0")
             elif amb == "vss":
-                dove_fs.append("copia_shadow IS NOT NULL")
+                dove_fs.append("copia_shadow IS NOT NULL AND NOT " + _E_APFS_FS)
             elif amb.startswith("vss"):
-                dove_fs.append("copia_shadow = ?"); arg_fs.append(int(amb[3:]))
+                dove_fs.append("copia_shadow = ? AND NOT " + _E_APFS_FS); arg_fs.append(int(amb[3:]))
+            elif amb == "snap":
+                dove_fs.append(_E_APFS_FS)
+            elif amb.startswith("snap"):
+                dove_fs.append("copia_shadow = ? AND " + _E_APFS_FS); arg_fs.append(int(amb[4:]))
             else:
                 dove_fs.append("0")                   # il carving non ha date di file system
         sql += (" UNION ALL SELECT data_utc, 'File system', evento, 'dimensione=' || coalesce(dimensione, '') || "
-                "CASE cancellato WHEN 0 THEN '' ELSE ' | cancellato' END || CASE WHEN copia_shadow IS NULL THEN '' ELSE ' | copia shadow ' || copia_shadow END, "
+                "CASE cancellato WHEN 0 THEN '' ELSE ' | cancellato' END || CASE WHEN copia_shadow IS NULL THEN '' WHEN " + _E_APFS_FS
+                + " THEN ' | istantanea APFS ' || copia_shadow || ' (xid ' || " + _XID_FS + " || ')' ELSE ' | copia shadow ' || copia_shadow END, "
                 f"percorso, NULL, 0, 0 FROM v_timeline_file WHERE {' AND '.join(dove_fs)}")
         argomenti += arg_fs
     sql += " ORDER BY 1"

@@ -15,6 +15,7 @@ una seconda passata dia lo stesso risultato (determinismo). Nessun byte viene sc
 """
 import hashlib
 import io
+import json
 import os
 import struct
 import sys
@@ -28,6 +29,7 @@ sys.path.insert(0, str(QUI.parents[3] / "lib"))
 sys.path.insert(0, str(QUI.parents[1] / "scripts"))
 import recupero_flusso as R  # noqa: E402
 import casodb  # noqa: E402
+import apfs_spazio  # noqa: E402
 
 
 # ------------------------------------------------------------ costruzione di file sintetici minimi
@@ -327,15 +329,25 @@ class _FlussoRotto:
         pass
 
 
-def _fabbrica_immagine(dati_na: bytes, dati_pf: bytes, dati_slack: bytes, slack_rotto: bool = False):
-    """Una classe `Immagine` finta: niente Sleuth Kit, niente immagine reale; restituisce flussi di byte in memoria."""
+def _fabbrica_immagine(dati_na: bytes, dati_pf: bytes, dati_slack: bytes, slack_rotto: bool = False, apfs=None):
+    """Una classe `Immagine` finta: niente Sleuth Kit, niente immagine reale; restituisce flussi di byte in memoria.
+    `apfs`: None, oppure ("ok", avvisi) / ("errore", None) per `spazio_libero_apfs` (volume APFS)."""
 
     class _ImmagineFinta:
         def __init__(self, percorso):
             self.percorso = percorso
 
-        def flusso_non_allocato(self, settore):
+        def flusso_non_allocato(self, settore, byte_settore=512):
             return io.BytesIO(dati_na)
+
+        def spazio_libero_apfs(self, settore, byte_settore=512):
+            if apfs[0] == "errore":
+                raise R.immagine.ErroreImmagine("pstat guasto (simulato)")
+            n = -(-len(dati_na) // 512)
+            # il flusso è fatto di due intervalli: i primi blocchi dalla coda di liberazione (xid 7), il resto dal bitmap
+            primo = n // 2
+            return (apfs_spazio.SpazioLibero([apfs_spazio.Intervallo(100, primo, "coda", 7),
+                                              apfs_spazio.Intervallo(500, n - primo, "bitmap")], 512), list(apfs[1]))
 
         def flusso(self, settore, voce_mft):
             return io.BytesIO(dati_pf)
@@ -447,30 +459,48 @@ def prova_main_pipeline():
 
 
 def prova_volume_apfs():
-    """Su un volume APFS (attributo apfs_blocco) spazio libero e slack non si leggono: avviso, nessun errore, pagefile sì."""
-    with tempfile.TemporaryDirectory() as td:
-        _crea_caso(td)
-        caso = casodb.apri(td)
-        try:
-            p1 = caso.db.execute("SELECT sorgente_id FROM partizione WHERE sigla = 'P1'").fetchone()[0]
-            caso.imposta_attributo(p1, "apfs_blocco", 1234)
-            caso.db.commit()
-        finally:
-            caso.chiudi()
-        real_immagine = R.immagine
-        try:
-            R.immagine = types.SimpleNamespace(Immagine=_fabbrica_immagine(_flusso_sintetico_completo(), jpeg(), png()))
-            assert R.main(["--caso", td, "--partizione", "P1"]) == 0
-        finally:
-            R.immagine = real_immagine
-        caso = casodb.apri(td, sola_lettura=True)
-        try:
-            avvisi = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE messaggio LIKE '%APFS%'")]
-        finally:
-            caso.chiudi()
-        assert len(avvisi) == 2, avvisi                                   # non-allocato e slack
-        assert _conta_hit(td) == 1, _conta_hit(td)                        # solo il pagefile (un JPEG)
-    print("  volume APFS: spazio libero e slack saltati con avviso ok")
+    """Su un volume APFS (attributo apfs_blocco): lo slack non c'è (avviso); lo spazio libero del contenitore si carva (bitmap e
+    coda di liberazione) con i riscontri attribuiti al blocco del contenitore e all'xid di liberazione; pagefile.sys sì."""
+    for esito, avvisi in (("ok", ["coda di liberazione dello spaceman non letta (x): solo i blocchi liberi del bitmap"]),
+                          ("errore", None)):
+        with tempfile.TemporaryDirectory() as td:
+            _crea_caso(td)
+            caso = casodb.apri(td)
+            try:
+                p1 = caso.db.execute("SELECT sorgente_id FROM partizione WHERE sigla = 'P1'").fetchone()[0]
+                caso.imposta_attributo(p1, "apfs_blocco", 1234)
+                caso.db.commit()
+            finally:
+                caso.chiudi()
+            real_immagine = R.immagine
+            try:
+                R.immagine = types.SimpleNamespace(
+                    Immagine=_fabbrica_immagine(_flusso_sintetico_completo(), jpeg(), png(), apfs=(esito, avvisi)),
+                    ErroreImmagine=real_immagine.ErroreImmagine)
+                assert R.main(["--caso", td, "--partizione", "P1"]) == 0
+            finally:
+                R.immagine = real_immagine
+            caso = casodb.apri(td, sola_lettura=True)
+            try:
+                avv = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE livello = 'avviso'")]
+                err = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE livello <> 'avviso'")]
+                hit = [json.loads(r[0]) for r in caso.db.execute("SELECT campi FROM v_hit WHERE meccanismo = 'carving'")]
+            finally:
+                caso.chiudi()
+            assert any("slack non disponibile su un volume APFS" in a for a in avv), avv
+            if esito == "errore":
+                assert len(err) == 1 and "spazio libero del contenitore APFS non leggibile" in err[0], err
+                assert _conta_hit(td) == 1, _conta_hit(td)                  # solo il pagefile (un JPEG)
+                continue
+            assert not err, err
+            assert any("solo i blocchi liberi del bitmap" in a for a in avv), avv
+            attribuiti = [h for h in hit if "Xid Liberazione" in h or h.get("Metodo Attribuzione") == "bitmap dello spaceman"]
+            assert len(attribuiti) >= 11, len(attribuiti)
+            assert {h["Xid Liberazione"] for h in attribuiti if "Xid Liberazione" in h} == {7}
+            metodi = {h["Metodo Attribuzione"] for h in attribuiti}
+            assert metodi == {"coda di liberazione dello spaceman", "bitmap dello spaceman"}, (metodi, len(_flusso_sintetico_completo()))
+            assert all(h["Blocco Volume"] >= 100 for h in attribuiti)
+    print("  volume APFS: spazio libero del contenitore carvato e attribuito, slack saltato con avviso, errore dichiarato ok")
 
 
 def main():

@@ -1,7 +1,7 @@
 ---
 name: recupero-da-flusso
-description: Dice come il plugin recupera per firma (carving) i file da spazio non allocato, pagefile/swapfile/hiberfil e slack di un disco Windows, replicando i risultati hit_type=1 dello strumento di riferimento. Spiega quali formati riconosce (immagini JPEG/PNG/GIF/BMP/WEBP, video MP4/AVI, audio WAV, archivi ZIP/7z, documenti PDF/RTF, Photoshop PSD), da quali sorgenti grezze legge, come si interroga il risultato e perché i byte recuperati non vengono mai scritti su disco. Usala quando devi rispondere a una domanda d'indagine su file cancellati o residui di memoria di un caso già elaborato, capire un hit di carving o un campo, lanciare il recupero su un caso, o estendere le firme riconosciute. Per elaborare un disco intero usa /forense:elabora-disco-windows.
-compatibility: Richiede uv e The Sleuth Kit (blkls, icat; per l'attribuzione dei riscontri anche fsstat, blkcalc, blkstat, ifind, ffind e fiwalk, facoltativi). Nessuna dipendenza Python (solo libreria standard). macOS o Linux. Legge sempre dall'immagine in flusso: non copia su disco alcun byte recuperato.
+description: Dice come il plugin recupera per firma (carving) i file da spazio non allocato, pagefile/swapfile/hiberfil e slack di un disco Windows, e dallo spazio libero del contenitore di un disco macOS (APFS: bitmap e coda di liberazione dello spaceman), replicando i risultati hit_type=1 dello strumento di riferimento. Spiega quali formati riconosce (immagini JPEG/PNG/GIF/BMP/WEBP, video MP4/AVI, audio WAV, archivi ZIP/7z, documenti PDF/RTF, Photoshop PSD), da quali sorgenti grezze legge, come si interroga il risultato e perché i byte recuperati non vengono mai scritti su disco. Usala quando devi rispondere a una domanda d'indagine su file cancellati o residui di memoria di un caso già elaborato, capire un hit di carving o un campo, lanciare il recupero su un caso, o estendere le firme riconosciute. Per elaborare un disco intero usa /forense:elabora-disco-windows.
+compatibility: Richiede uv e The Sleuth Kit (blkls, icat; per APFS pstat e img_cat al posto di blkls; per l'attribuzione dei riscontri anche fsstat, blkcalc, blkstat, ifind, ffind e fiwalk, facoltativi). Nessuna dipendenza Python (solo libreria standard). macOS o Linux. Legge sempre dall'immagine in flusso: non copia su disco alcun byte recuperato.
 ---
 
 # Recupero per firma (carving) da flussi grezzi
@@ -29,8 +29,29 @@ tipi e dei gruppi sono quelli dello strumento di riferimento (`tipi-riferimento.
 | **pagefile.sys**, **swapfile.sys** | `icat` sul file di memoria | residui di pagine di memoria |
 | **hiberfil.sys** | `icat` | immagine della memoria in ibernazione (spesso compressa: si recupera solo ciò che non lo è) |
 | **slack** dei file | `blkls -s` | la coda non usata dell'ultimo cluster di ogni file |
+| Spazio libero di un contenitore **APFS** | `img_cat` sugli intervalli liberi (`pstat` + coda di liberazione, `lib/apfs_spazio.py`) | `blkls` non legge i pool; vedi la sezione APFS; nessuno slack |
 
 L'offset salvato è **dentro la sorgente** (es. offset nel pagefile, o nel flusso del non allocato): come nello strumento di riferimento (`File Offset N`). Per il non allocato NON è l'offset fisico sul disco (i cluster allocati sono saltati).
+
+## Dischi macOS (APFS)
+
+Su un volume APFS `blkls` non funziona (né `blkcalc`, `ifind`, `fiwalk`): il flusso del **non allocato** è lo spazio libero del
+**contenitore** (condiviso da tutti i volumi), ricavato così, sempre in sola lettura e in flusso:
+
+1. gli intervalli di blocchi liberi nel bitmap dello spaceman: sezione "Unallocated Container Blocks" di `pstat`;
+2. i blocchi nella **coda di liberazione** dello spaceman (`sm_fq[SFQ_MAIN]`, letta dai blocchi del contenitore: superblocco più recente
+   dall'area dei checkpoint, mappa dei checkpoint, spaceman, B-albero `(xid, blocco) -> n. blocchi`). Un file appena cancellato ha i blocchi
+   qui, ancora marcati allocati nel bitmap: senza la coda il carving non lo troverebbe;
+3. i due elenchi si uniscono (il bitmap vince dove si sovrappongono) e `img_cat` legge un intervallo dopo l'altro.
+
+L'attribuzione non usa strumenti: l'offset nel flusso si riporta al blocco del contenitore. Campi: `Blocco Volume` (blocco del
+**contenitore**), `Stato Blocco` (`non allocato` | `in coda di liberazione`), `Attribuzione` (`spazio libero` | `liberato di recente
+(coda di liberazione APFS)`), `Xid Liberazione` (la transazione che ha liberato il blocco, solo per la coda), `Metodo Attribuzione`
+(`bitmap dello spaceman` | `coda di liberazione dello spaceman`). Nessun inode né nome: APFS non conserva il proprietario nel blocco libero;
+per ritrovare il file d'origine si confronta l'hash con le istantanee e il vivo (`v_duplicati`), vedi `/forense:elabora-disco-macos`.
+Lo **slack non è disponibile** (avviso). Se la coda non si legge (checkpoint danneggiato, area dei descrittori non contigua) c'è un avviso e
+si carva il solo bitmap. Non si carva l'intero contenitore escludendo i file noti: `fiwalk` non legge APFS. Gli altri limiti (frammentazione,
+blocchi riusati) sono quelli di ogni carving.
 
 ## Formati riconosciuti
 

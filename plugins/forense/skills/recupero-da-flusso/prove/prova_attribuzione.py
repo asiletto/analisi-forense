@@ -151,7 +151,8 @@ class ProvaLettura(unittest.TestCase):
         e = A.Esito(5, "allocato", 7, "a/b", False, A.CLASSE_SLACK, "mappa")
         self.assertEqual(e.valori(), {"Blocco Volume": 5, "Stato Blocco": "allocato", "Attribuzione": A.CLASSE_SLACK,
                                       "Inode Proprietario": 7, "File Proprietario": "a/b", "Metodo Attribuzione": "mappa"})
-        self.assertEqual(set(e.valori()), set(A.CAMPI))
+        self.assertEqual(set(e.valori()), set(A.CAMPI) - {"Xid Liberazione"})              # l'xid c'è solo per APFS
+        self.assertEqual(A.Esito(5, "in coda", classe="x", metodo="y", xid=7).valori()["Xid Liberazione"], 7)
         self.assertNotIn("Inode Proprietario", A.Esito(5, None, None, None, False, "x", "y").valori())
 
     def test_classifica(self):
