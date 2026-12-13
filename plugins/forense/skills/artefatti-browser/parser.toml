@@ -23,6 +23,12 @@ ingresso = [
   "Users/*/AppData/Local/Microsoft/Edge/User Data/*/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor}{,-wal}",
   "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Network/Cookies{,-wal}",
   "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Cookies{,-wal}",
+  # Android (partizione /data di un telefono): stessi database, nel profilo app_chrome/Default dell'app.
+  # Chrome e Chrome Beta -> "Chrome ..."; Edge per Android (com.microsoft.emmx) -> "Edge ...". Brave e altri derivati
+  # NON sono inclusi: il parser li etichetterebbe "Chrome".
+  "**/com.android.chrome/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
+  "**/com.chrome.beta/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
+  "**/com.microsoft.emmx/app_chrome/Default/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor,Cookies}{,-wal}",
 ]
 tipi = [
   "Chrome Web History", "Chrome Web Visits", "Chrome Downloads", "Chrome Keyword Search Terms",

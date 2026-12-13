@@ -10,7 +10,8 @@ Legge i database del profilo (sono SQLite, ammessi all'estrazione: non sono eseg
 produce un hit per record. Un file solo = un parser: lo stesso script gestisce History,
 Web Data, Cookies, Favicons, Top Sites, Shortcuts, Network Action Predictor, e distingue
 Chrome da Edge dal percorso. I file sono in Users/<utente>/AppData/Local/{Google/Chrome,
-Microsoft/Edge}/User Data/<profilo>/.
+Microsoft/Edge}/User Data/<profilo>/. Su Android (partizione /data) stanno in
+data/data/{com.android.chrome,com.chrome.beta,com.microsoft.emmx}/app_chrome/Default/.
 
 Tipi prodotti (nomi dello strumento di riferimento), con prefisso "Chrome " o "Edge ":
   Web History          (urls)                  Web Visits         (visits + urls)
@@ -446,7 +447,7 @@ def famiglia_del_file(nome: str) -> str | None:
 
 def browser_del_percorso(percorso: Path) -> str:
     p = str(percorso).replace("\\", "/").lower()
-    if "/microsoft/edge/" in p or "/edge/user data/" in p:
+    if "/microsoft/edge/" in p or "/edge/user data/" in p or "/com.microsoft.emmx/" in p:
         return "Edge"
     return "Chrome"
 

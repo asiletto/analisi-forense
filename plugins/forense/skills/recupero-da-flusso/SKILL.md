@@ -1,7 +1,7 @@
 ---
 name: recupero-da-flusso
 description: Dice come il plugin recupera per firma (carving) i file da spazio non allocato, pagefile/swapfile/hiberfil e slack di un disco Windows, replicando i risultati hit_type=1 dello strumento di riferimento. Spiega quali formati riconosce (immagini JPEG/PNG/GIF/BMP/WEBP, video MP4/AVI, audio WAV, archivi ZIP/7z, documenti PDF/RTF, Photoshop PSD), da quali sorgenti grezze legge, come si interroga il risultato e perché i byte recuperati non vengono mai scritti su disco. Usala quando devi rispondere a una domanda d'indagine su file cancellati o residui di memoria di un caso già elaborato, capire un hit di carving o un campo, lanciare il recupero su un caso, o estendere le firme riconosciute. Per elaborare un disco intero usa /forense:elabora-disco-windows.
-compatibility: Richiede uv e The Sleuth Kit (blkls, icat). Nessuna dipendenza Python (solo libreria standard). macOS o Linux. Legge sempre dall'immagine in flusso: non copia su disco alcun byte recuperato.
+compatibility: Richiede uv e The Sleuth Kit (blkls, icat; per l'attribuzione dei riscontri anche fsstat, blkcalc, blkstat, ifind, ffind e fiwalk, facoltativi). Nessuna dipendenza Python (solo libreria standard). macOS o Linux. Legge sempre dall'immagine in flusso: non copia su disco alcun byte recuperato.
 ---
 
 # Recupero per firma (carving) da flussi grezzi
@@ -56,6 +56,35 @@ questo parser (lavora solo sui flussi grezzi): è una differenza spiegata, non u
 Il carving non ricava date del file system: i campi data restano vuoti (come nello strumento di riferimento per questi hit). Il
 `meccanismo` dell'hit è `carving` (gli altri parser usano `parsing`), così il confronto con lo strumento di riferimento separa i due.
 
+## A chi appartiene un riscontro (attribuzione)
+
+Un riscontro nel flusso del non allocato o dello slack ha solo un offset *dentro il flusso* (`blkls` salta i blocchi
+allocati). Per ogni riscontro di queste due sorgenti il parser aggiunge i campi nostri (fuori dall'impronta, il resto
+dell'hit non cambia; `lib/attribuzione.py`):
+
+| Campo | Contenuto |
+|---|---|
+| `Blocco Volume` | il blocco (cluster) del volume dove comincia il file: `blkcalc -u` (non allocato) o `-s` (slack) sull'indice `offset / dimensione del blocco` (da `fsstat`) |
+| `Stato Blocco` | `allocato` / `non allocato` (`blkstat`, o dedotto dal flusso con il metodo `mappa`) |
+| `Inode Proprietario`, `File Proprietario` | l'inode che possiede il blocco (`ifind -d`) e il suo percorso (`ffind -a`, che dà tutti i nomi: vince un nome allocato) |
+| `Attribuzione` | `slack di file` (**dentro lo slack di quale file**), `slack senza proprietario noto`, `residuo di file cancellato` (blocco libero ma già di un file, p.es. un NTFS con la voce MFT ancora presente), `spazio libero` (di nessuno), `blocco allocato a file` |
+| `Metodo Attribuzione` | `strumenti` o `mappa` |
+
+Due metodi (`--attribuzione auto|strumenti|mappa|no`, predefinito `auto`): **strumenti** = un `blkstat`, un `ifind -d` e un
+`ffind` per blocco distinto, bene per pochi riscontri; **mappa** = *un solo* `fiwalk -x` sul volume, che dà inode, nome e
+porzioni di ogni file e si confronta con tutti i blocchi cercati (memoria costante), bene per migliaia di riscontri perché su
+un NTFS grande ogni `ifind -d` percorre la MFT. `auto` usa gli strumenti fino a 30 blocchi distinti, poi la mappa. I riscontri
+nello stesso blocco condividono una sola interrogazione. `--max-attribuzioni N` (predefinito 20000) limita i blocchi
+distinti attribuiti per sorgente e per lancio: oltre, gli hit restano senza i campi e c'è un avviso. Il pagefile/swapfile/hiberfil
+non si attribuisce (sono già file). Se uno strumento manca o fallisce il carving prosegue e c'è un avviso (uno per lancio).
+Il riepilogo JSON ha `attribuzione: {richieste, attribuiti, con_proprietario, saltati}`.
+
+Limiti. Priorità allo slack e alle aree allocate: nel **non allocato puro** quasi sempre non c'è proprietario (`spazio libero`).
+Con la mappa lo stato è dedotto dal flusso (non letto da `blkstat`) e su ext un inode con più nomi può dare un nome vecchio
+(`ffind -a` nel metodo strumenti sceglie quello allocato). Un file frammentato ha una sola attribuzione, quella del blocco
+dove comincia. Ogni lancio con `--riprendi` attribuisce i riscontri che trova (la mappa si rifà a ogni passata che ne ha
+bisogno).
+
 ## Interrogazione
 
 `S` = `${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts`.
@@ -64,6 +93,8 @@ Il carving non ricava date del file system: i campi data restano vuoti (come nel
 |---|---|
 | Quali file recuperati per carving? | `uv run S/cerca.py --caso CASO sql "SELECT artefatto, count(*) FROM v_hit WHERE meccanismo='carving' GROUP BY artefatto"` |
 | Le immagini recuperate (hash, dimensioni, offset) | `uv run S/cerca.py --caso CASO sql "SELECT campi, sorgente FROM v_hit WHERE artefatto='Pictures' AND meccanismo='carving' LIMIT 100"` |
+| Riscontri nello slack, con il file che lo contiene | `uv run S/cerca.py --caso CASO sql "SELECT json_extract(campi,'$.\"File Proprietario\"') AS file, json_extract(campi,'$.\"Blocco Volume\"') AS blocco, artefatto FROM v_hit WHERE meccanismo='carving' AND json_extract(campi,'$.Attribuzione') = 'slack di file'"` |
+| Riscontri in spazio davvero libero / di un file cancellato | stessa query con `Attribuzione` = `spazio libero` / `residuo di file cancellato` |
 | Un file recuperato coincide con uno vivo? | confronta l'`impronta` (SHA-1 dei campi contenuto) nella vista `v_duplicati` |
 
 ## Lanciare il parser
@@ -71,6 +102,7 @@ Il carving non ricava date del file system: i campi data restano vuoti (come nel
 ```
 uv run ${CLAUDE_SKILL_DIR}/scripts/recupero_flusso.py --caso CASO [--partizione P3] [--minuti 9 --riprendi] [--conta]
        [--senza-non-allocato] [--senza-pagefile] [--senza-hiberfil] [--senza-slack]
+       [--attribuzione auto|strumenti|mappa|no] [--max-attribuzioni N]
 ```
 
 Lavora a passate: lanciarlo con `--minuti` e `--riprendi` finché il riepilogo dice `completo = true`

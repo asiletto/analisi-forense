@@ -50,8 +50,6 @@ def sha256_file(percorso: Path) -> str:
 
 def come_preparare(formato: str, percorso: Path, cartella: Path, partizione=None) -> str:
     """Che cosa fare per un volume da preparare: il comando `prepara-immagine.py` o, se lo script non lo sa fare, la via manuale."""
-    if formato == "LUKS2":
-        return immagine.DA_PREPARARE[formato]
     return f"prepararlo con: {comando_prepara(formato, percorso, cartella, partizione)}"
 
 
@@ -61,7 +59,7 @@ def comando_prepara(formato: str, percorso: Path, cartella: Path, partizione=Non
     La password non è mai nel comando: --file-password punta a un file che l'utente crea (permessi 600)."""
     if formato == "VDI":    # nessuna libreria libyal: lo script ripiega su qemu-img (nel PATH)
         extra = ""
-    elif formato in ("BitLocker", "LUKS"):
+    elif formato in ("BitLocker", "LUKS", "LUKS2"):
         extra = " --file-password FILE_PASSWORD" + (" [--chiave-ripristino]" if formato == "BitLocker" else "")
     elif formato == "LVM2":
         extra = " --volume-logico NOME"
@@ -84,8 +82,6 @@ def motivo_stop(img, percorso: Path, cartella: Path) -> str | None:
     formato = img.formato_volume(0)
     if not formato:
         return None
-    if formato == "LUKS2":
-        return f"l'immagine è un volume LUKS2, che Sleuth Kit non legge così: {immagine.DA_PREPARARE[formato]}"
     return (f"l'immagine è un volume {formato}, che Sleuth Kit non legge così. "
             f"Prepararla con: {comando_prepara(formato, percorso, cartella)}  "
             f"e poi creare il caso su quel raw (il comando non sovrascrive nulla; "

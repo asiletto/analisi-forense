@@ -1,0 +1,284 @@
+"""android — codice condiviso dai parser della skill artefatti-android.
+
+- `Database`: un SQLite di Android aperto in sola lettura; se accanto c'è un `-wal` non vuoto lo legge su una
+  copia temporanea (database + WAL + SHM) e cancella la copia alla fine. Controlla la firma del file: un file che
+  non comincia con "SQLite format 3" (tipico di una partizione /data con cifratura FBE non decifrata, o di un file
+  danneggiato) solleva `ErroreFormato` con un messaggio chiaro.
+- `leggi(con, tabella, colonne, ...)`: SELECT che usa solo le colonne che esistono davvero (PRAGMA table_info):
+  le assenti valgono NULL. Nessuna colonna fissa nel SQL: gli schemi cambiano da una versione di Android all'altra.
+- `ms(n)`, `secondi(n)`: tempo Unix (millisecondi / secondi) verso `tempo.Istante` UTC.
+- `decodifica_abx(dati)`, `leggi_xml(percorso)`: XML di Android in formato testo o ABX binario ("ABX\\0", dal
+  12 in poi: packages.xml, settings_*.xml, ...), restituiti come `xml.etree.ElementTree.Element`.
+
+Niente in questo modulo scrive nell'evidenza né esegue ciò che legge. Il XML ostile è rifiutato se dichiara
+entità o DOCTYPE (espansione di entità).
+"""
+from __future__ import annotations
+
+import base64
+import shutil
+import struct
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Iterator, Sequence
+
+import casodb
+import tempo
+
+FIRMA_SQLITE = b"SQLite format 3\x00"
+FIRMA_WAL = (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83")
+FIRMA_ABX = b"ABX\x00"
+XML_MAX = 256 << 20          # byte: oltre, il file XML non si legge (non è un XML di configurazione di Android)
+
+
+class ErroreFormato(Exception):
+    """Il file non ha il formato atteso (non è SQLite, ABX troncato, XML con entità...)."""
+
+
+# ------------------------------------------------------------------ SQLite
+
+def e_sqlite(percorso: Path) -> bool:
+    try:
+        with open(percorso, "rb") as f:
+            return f.read(16) == FIRMA_SQLITE
+    except OSError:
+        return False
+
+
+class Database:
+    """Un database SQLite dell'evidenza in sola lettura (con il WAL letto su una copia temporanea)."""
+
+    def __init__(self, percorso: Path, caso, es, sorgente_id):
+        self.percorso = Path(percorso)
+        self._tmp = None
+        if not e_sqlite(self.percorso):
+            raise ErroreFormato(
+                f"{self.percorso.name}: non comincia con la firma SQLite (file cifrato con FBE e non decifrato, "
+                "vuoto o danneggiato)")
+        wal = self.percorso.with_name(self.percorso.name + "-wal")
+        if wal.exists() and wal.stat().st_size > 0:
+            self._tmp = tempfile.mkdtemp(prefix="android_wal_", dir=caso.cartella_log)
+            base = Path(self._tmp) / self.percorso.name
+            shutil.copy2(self.percorso, base)
+            for suff in ("-wal", "-shm"):
+                acc = self.percorso.with_name(self.percorso.name + suff)
+                if acc.exists():
+                    shutil.copy2(acc, base.with_name(base.name + suff))
+            self.con = casodb.apri_sqlite_sola_lettura(base, immutabile=False)
+            es.avviso(f"{self.percorso.name}: WAL non vuoto, letto su copia temporanea (database+WAL)",
+                      sorgente_id=sorgente_id, dove=self.percorso.name)
+        else:
+            self.con = casodb.apri_sqlite_sola_lettura(self.percorso, immutabile=True)
+
+    def tabelle(self) -> set[str]:
+        return {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+
+    def colonne(self, tabella: str) -> list[str]:
+        return [r[1] for r in self.con.execute(f"PRAGMA table_info({_ident(tabella)})")]
+
+    def leggi(self, tabella: str, colonne: Sequence[str], ordine: str | None = None) -> Iterator[dict[str, Any]]:
+        """Le righe di `tabella` con le `colonne` richieste: quelle che non esistono nello schema valgono None.
+
+        Se la tabella non esiste non produce nulla. Solo i nomi in `colonne` presenti nello schema entrano nel SQL.
+        """
+        presenti = self.colonne(tabella)
+        if not presenti:
+            return
+        usate = [c for c in colonne if c in presenti]
+        if not usate:
+            return
+        sql = f"SELECT {', '.join(_ident(c) for c in usate)} FROM {_ident(tabella)}"
+        if ordine and ordine in presenti:
+            sql += f" ORDER BY {_ident(ordine)}"
+        for riga in self.con.execute(sql):
+            d = {c: None for c in colonne}
+            for c, v in zip(usate, tuple(riga)):
+                d[c] = v
+            yield d
+
+    def __enter__(self) -> "Database":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        try:
+            self.con.close()
+        finally:
+            if self._tmp:
+                shutil.rmtree(self._tmp, ignore_errors=True)
+
+
+def _ident(nome: str) -> str:
+    """Un identificatore SQL tra virgolette (i nomi vengono dallo schema del file, che è un dato ostile)."""
+    return '"' + str(nome).replace('"', '""') + '"'
+
+
+# ------------------------------------------------------------------ tempo
+
+def ms(valore: Any):
+    """Millisecondi dall'epoca Unix -> Istante UTC (None se vuoto, zero, negativo o non numerico)."""
+    n = _intero(valore)
+    if n is None or n <= 0:
+        return None
+    return tempo.da_epoch_ms(n)
+
+
+def secondi(valore: Any):
+    """Secondi dall'epoca Unix -> Istante UTC (None se vuoto, zero, negativo o non numerico)."""
+    n = _intero(valore)
+    if n is None or n <= 0:
+        return None
+    return tempo.da_epoch(n)
+
+
+def _intero(valore: Any) -> int | None:
+    if valore is None or isinstance(valore, bool):
+        return None
+    try:
+        return int(valore)
+    except (TypeError, ValueError):
+        return None
+
+
+def si_no(valore: Any) -> str | None:
+    n = _intero(valore)
+    if n is None:
+        return None
+    return "sì" if n else "no"
+
+
+# ------------------------------------------------------------------ XML testo o ABX
+
+_TOK_START_DOC, _TOK_END_DOC, _TOK_START_TAG, _TOK_END_TAG, _TOK_TEXT = 0, 1, 2, 3, 4
+_TOK_CDSECT, _TOK_ENTITY, _TOK_WS, _TOK_PI, _TOK_COMMENT, _TOK_DOCDECL, _TOK_ATTR = 5, 6, 7, 8, 9, 10, 15
+(_T_NULL, _T_STRING, _T_INTERNED, _T_BYTES_HEX, _T_BYTES_B64, _T_INT, _T_INT_HEX, _T_LONG, _T_LONG_HEX,
+ _T_FLOAT, _T_DOUBLE, _T_TRUE, _T_FALSE) = range(1, 14)
+
+
+class _Lettore:
+    def __init__(self, dati: bytes, pos: int):
+        self.d = dati
+        self.p = pos
+        self.internate: list[str] = []
+
+    def prendi(self, n: int) -> bytes:
+        if n < 0 or self.p + n > len(self.d):
+            raise ErroreFormato("ABX troncato")
+        b = self.d[self.p:self.p + n]
+        self.p += n
+        return b
+
+    def u16(self) -> int:
+        return struct.unpack(">H", self.prendi(2))[0]
+
+    def stringa(self) -> str:
+        return self.prendi(self.u16()).decode("utf-8", errors="replace")
+
+    def interned(self) -> str:
+        idx = self.u16()
+        if idx == 0xFFFF:
+            s = self.stringa()
+            self.internate.append(s)
+            return s
+        if idx >= len(self.internate):
+            raise ErroreFormato("ABX: indice di stringa inesistente")
+        return self.internate[idx]
+
+    def valore(self, tipo: int) -> str:
+        if tipo == _T_STRING:
+            return self.stringa()
+        if tipo == _T_INTERNED:
+            return self.interned()
+        if tipo == _T_NULL:
+            return ""
+        if tipo == _T_TRUE:
+            return "true"
+        if tipo == _T_FALSE:
+            return "false"
+        if tipo == _T_INT:
+            return str(struct.unpack(">i", self.prendi(4))[0])
+        if tipo == _T_INT_HEX:
+            return format(struct.unpack(">I", self.prendi(4))[0], "x")
+        if tipo == _T_LONG:
+            return str(struct.unpack(">q", self.prendi(8))[0])
+        if tipo == _T_LONG_HEX:
+            return format(struct.unpack(">Q", self.prendi(8))[0], "x")
+        if tipo == _T_FLOAT:
+            return repr(struct.unpack(">f", self.prendi(4))[0])
+        if tipo == _T_DOUBLE:
+            return repr(struct.unpack(">d", self.prendi(8))[0])
+        if tipo == _T_BYTES_HEX:
+            return self.prendi(self.u16()).hex()
+        if tipo == _T_BYTES_B64:
+            return base64.b64encode(self.prendi(self.u16())).decode("ascii")
+        raise ErroreFormato(f"ABX: tipo di valore {tipo} sconosciuto")
+
+
+def decodifica_abx(dati: bytes) -> ET.Element:
+    """Decodifica un XML binario di Android (ABX) in un albero ElementTree.
+
+    Formato (android.util.BinaryXmlSerializer): firma "ABX\\0", poi una sequenza di token da un byte (nibble basso =
+    token, alto = tipo del valore). I nomi dei tag e degli attributi sono "interned" (indice a 16 bit nella tabella
+    delle stringhe già viste, 0xFFFF = nuova stringa); le stringhe sono lunghezza a 16 bit + UTF-8. Gli interi
+    esadecimali (it/ft/ut di packages.xml) tornano come testo esadecimale, come nell'XML testuale.
+    """
+    if dati[:4] != FIRMA_ABX:
+        raise ErroreFormato("non è ABX (manca la firma ABX)")
+    r = _Lettore(dati, 4)
+    radice: ET.Element | None = None
+    pila: list[ET.Element] = []
+    while r.p < len(dati):
+        byte = r.prendi(1)[0]
+        token, tipo = byte & 0x0F, byte >> 4
+        if token == _TOK_START_DOC:
+            continue
+        if token == _TOK_END_DOC:
+            break
+        if token == _TOK_START_TAG:
+            el = ET.Element(r.interned())
+            if pila:
+                pila[-1].append(el)
+            elif radice is None:
+                radice = el
+            else:
+                raise ErroreFormato("ABX: più di una radice")
+            pila.append(el)
+        elif token == _TOK_END_TAG:
+            nome = r.interned()
+            if not pila or pila[-1].tag != nome:
+                raise ErroreFormato("ABX: tag di chiusura inatteso")
+            pila.pop()
+        elif token == _TOK_ATTR:
+            nome = r.interned()
+            v = r.valore(tipo)
+            if not pila:
+                raise ErroreFormato("ABX: attributo fuori da un tag")
+            pila[-1].set(nome, v)
+        elif token in (_TOK_TEXT, _TOK_CDSECT, _TOK_ENTITY, _TOK_WS, _TOK_PI, _TOK_COMMENT, _TOK_DOCDECL):
+            testo = r.valore(tipo)
+            if token in (_TOK_TEXT, _TOK_CDSECT) and pila:
+                pila[-1].text = (pila[-1].text or "") + testo
+        else:
+            raise ErroreFormato(f"ABX: token {token} sconosciuto")
+    if radice is None:
+        raise ErroreFormato("ABX senza elementi")
+    if pila:
+        raise ErroreFormato("ABX troncato (tag non chiusi)")
+    return radice
+
+
+def leggi_xml(percorso: Path) -> ET.Element:
+    """XML di Android in formato testo o ABX. Solleva ErroreFormato se illeggibile, troppo grande o con entità."""
+    percorso = Path(percorso)
+    if percorso.stat().st_size > XML_MAX:
+        raise ErroreFormato(f"{percorso.name}: file XML troppo grande")
+    dati = percorso.read_bytes()
+    if dati[:4] == FIRMA_ABX:
+        return decodifica_abx(dati)
+    cima = dati[:65536].lower()
+    if b"<!entity" in cima or b"<!doctype" in cima:
+        raise ErroreFormato(f"{percorso.name}: XML con DOCTYPE o entità (rifiutato)")
+    try:
+        return ET.fromstring(dati)
+    except ET.ParseError as e:
+        raise ErroreFormato(f"{percorso.name}: XML non valido ({e})") from e

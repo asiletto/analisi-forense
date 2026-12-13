@@ -26,7 +26,8 @@ senza maiuscole né accenti, numeri con o senza separatori, percorsi per parti, 
 Per ogni risultato: tipo, data principale (evento o esecuzione se c'è, altrimenti creazione, modifica...),
 sorgente, ambiente (vivo, cancellato, vssN, carving) e il punto trovato. --solo-unici toglie gli hit secondari
 della deduplica; --tipo restringe a un tipo (LIKE); --ordina data per avere i risultati in ordine di data.
-Le date sono UTC. Il database è un indice: ogni fatto che finisce in una relazione va
+--senza-noti (parola e simili, finestra, sorgente) esclude ciò che viene da file marcati "noto: ..." da hash-noti.py (software noto,
+p.es. NSRL); i "noto cattivo: ..." restano. Le date sono UTC. Il database è un indice: ogni fatto che finisce in una relazione va
 riverificato sull'evidenza, partendo dalla sorgente e dalla posizione indicate dall'hit.
 """
 import argparse
@@ -74,6 +75,12 @@ AMBIENTE = ("CASE WHEN h.meccanismo = 'carving' THEN 'carving' WHEN so.copia_sha
             "WHEN h.recuperato = 1 THEN 'cancellato' ELSE 'vivo' END")
 
 
+def senza_noti(col_hit: str) -> str:
+    """Condizione SQL: l'hit `col_hit` non viene dal file primario di un file marcato "noto: ..." (hash-noti.py, noti-buoni)."""
+    return ("NOT EXISTS (SELECT 1 FROM posizione pn JOIN etichetta en ON en.sorgente_id = pn.sorgente_id "
+            f"WHERE pn.hit_id = {col_hit} AND pn.ordine = 0 AND en.etichetta LIKE 'noto: %')")
+
+
 def ricerca_testo(caso, modo: str, testo: str, args, lim: int, f: str) -> None:
     """Ricerca a tutto testo sugli hit con l'indice FTS5."""
     db = caso.db
@@ -93,6 +100,8 @@ def ricerca_testo(caso, modo: str, testo: str, args, lim: int, f: str) -> None:
         arg.append(args.tipo)
     if args.solo_unici:
         dove.append("NOT EXISTS (SELECT 1 FROM hit_duplicato d WHERE d.hit_id = h.hit_id)")
+    if args.senza_noti:
+        dove.append(senza_noti("h.hit_id"))
     ordine = "data_principale, x.rank" if args.ordina == "data" else "x.rank"
     righe = db.execute(
         "SELECT h.hit_id, t.nome AS artefatto, " + DATA_PRINCIPALE + " AS data_principale, so.percorso AS sorgente, "
@@ -140,6 +149,7 @@ def main() -> int:
         p.add_argument("testo")
         p.add_argument("--tipo", help="solo questo tipo di artefatto (LIKE)")
         p.add_argument("--solo-unici", action="store_true", help="senza gli hit secondari della deduplica")
+        p.add_argument("--senza-noti", action="store_true", help='senza gli hit dei file marcati "noto: ..." (hash-noti.py)')
         p.add_argument("--ordina", choices=("rilevanza", "data"), default="rilevanza")
     p = sub.add_parser("percorso", parents=[comuni], help="cerca per parti nei percorsi dei file (vivo e copie shadow)")
     p.add_argument("testo")
@@ -150,8 +160,10 @@ def main() -> int:
     p.add_argument("a")
     p.add_argument("--tipo", help="solo questo tipo di artefatto (LIKE)")
     p.add_argument("--solo-unici", action="store_true", help="senza gli hit secondari della deduplica")
+    p.add_argument("--senza-noti", action="store_true", help='senza gli hit dei file marcati "noto: ..." (hash-noti.py)')
     p = sub.add_parser("sorgente", parents=[comuni], help="file che corrispondono al percorso (LIKE) e hit ricavati da essi")
     p.add_argument("percorso")
+    p.add_argument("--senza-noti", action="store_true", help='senza i file marcati "noto: ..." (hash-noti.py)')
     p = sub.add_parser("programma", parents=[comuni], help="esecuzioni di un programma da tutte le fonti")
     p.add_argument("testo")
     p = sub.add_parser("hit", parents=[comuni], help="scheda completa di un hit")
@@ -202,8 +214,10 @@ def main() -> int:
         if da is None or a is None:
             raise casodb.ErroreCaso("date non riconosciute: usare AAAA-MM-GG o AAAA-MM-GGTHH:MM[:SS] (UTC)")
         sql = ("SELECT data_utc, artefatto, evento, riepilogo, sorgente, hit_id, recuperato FROM "
-               + ("v_timeline_unica" if args.solo_unici else "v_timeline") + " WHERE data_us >= ? AND data_us < ?")
+               + ("v_timeline_unica" if args.solo_unici else "v_timeline") + " t WHERE data_us >= ? AND data_us < ?")
         arg: list = [da.us, a.us]
+        if args.senza_noti:
+            sql += " AND " + senza_noti("t.hit_id")
         if args.tipo:
             sql += " AND artefatto LIKE ?"
             arg.append(args.tipo)
@@ -211,13 +225,15 @@ def main() -> int:
                ["data_utc", "artefatto", "evento", "riepilogo", "sorgente", "hit_id", "recuperato"])
     elif args.comando == "sorgente":
         modello = args.percorso.replace("\\", "/").lstrip("/")
+        noti = ("AND NOT EXISTS (SELECT 1 FROM etichetta en WHERE en.sorgente_id = {} AND en.etichetta LIKE 'noto: %') "
+                if args.senza_noti else "")
         print("## File")
         stampa(db.execute("SELECT sorgente_id, percorso, voce_mft, dimensione, cancellato, copia_shadow, creato_utc, modificato_utc, "
                           "accesso_utc, mft_modificato_utc, sha256, tipo_rilevato FROM sorgente WHERE percorso LIKE ? "
-                          "ORDER BY percorso LIMIT ?", (modello, lim)), f)
+                          + noti.format("sorgente.sorgente_id") + "ORDER BY percorso LIMIT ?", (modello, lim)), f)
         print("\n## Hit ricavati da quei file")
-        stampa(db.execute("SELECT percorso, artefatto, n_hit, cancellato, copia_shadow FROM v_per_sorgente WHERE percorso LIKE ? "
-                          "ORDER BY percorso, artefatto LIMIT ?", (modello, lim)), f)
+        stampa(db.execute("SELECT percorso, artefatto, n_hit, cancellato, copia_shadow FROM v_per_sorgente v WHERE percorso LIKE ? "
+                          + noti.format("v.sorgente_id") + "ORDER BY percorso, artefatto LIMIT ?", (modello, lim)), f)
     elif args.comando == "programma":
         stampa(db.execute("SELECT ultima_esecuzione_utc, programma, conteggio, fonte, hit_id, recuperato FROM v_esecuzioni "
                           "WHERE programma LIKE ? ORDER BY ultima_esecuzione_utc LIMIT ?", (f"%{args.testo}%", lim)), f,

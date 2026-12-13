@@ -200,6 +200,36 @@ class ProvaCerca(unittest.TestCase):
         r = self.ok("sorgente", "Users/mario/Downloads/%")
         self.assertIn("Downloads/Setup.EXE", r.stdout)
 
+    # ---- --senza-noti: esclude i file marcati "noto: ..." da hash-noti.py (i "noto cattivo" restano)
+    def test_senza_noti(self):
+        with tempfile.TemporaryDirectory() as td:
+            cartella = Path(td) / "caso"
+            ids = costruisci_caso(cartella)
+            r = uv("indice.py", "--caso", str(cartella))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            caso = casodb.apri(cartella)
+            scarica = caso.cerca_sorgente("Users/mario/Downloads/Setup.EXE")
+            prefetch = caso.cerca_sorgente("Windows/Prefetch/SETUP.EXE-AAAA1111.pf")
+            caso.etichetta("noto: NSRL", sorgente_id=scarica, autore="hash-noti")
+            caso.etichetta("noto cattivo: elenco X", sorgente_id=prefetch, autore="hash-noti")
+            caso.chiudi()
+
+            def trovati(*a):
+                x = uv("cerca.py", "--caso", str(cartella), "--formato", "json", *a)
+                self.assertEqual(x.returncode, 0, x.stderr)
+                return sorted(h["hit_id"] for h in json.loads(x.stdout))
+
+            self.assertEqual(trovati("parola", "mario"), [ids["blocco"]])
+            self.assertEqual(trovati("parola", "mario", "--senza-noti"), [])
+            self.assertEqual(trovati("parola", "esecuzione", "--senza-noti"), [ids["calc"]])      # "noto cattivo" non si esclude
+            self.assertEqual(trovati("finestra", "2024-03-05T09:00", "2024-03-05T11:00", "--senza-noti"), [ids["calc"]])
+            self.assertEqual(trovati("finestra", "2024-03-05T09:00", "2024-03-05T11:00", "--solo-unici", "--senza-noti"), [ids["calc"]])
+            x = uv("cerca.py", "--caso", str(cartella), "sorgente", "Users/mario/Downloads/%", "--senza-noti")
+            self.assertEqual(x.returncode, 0, x.stderr)
+            self.assertNotIn("Setup.EXE", x.stdout)
+            x = uv("cerca.py", "--caso", str(cartella), "sorgente", "Users/mario/Downloads/%")
+            self.assertIn("Setup.EXE", x.stdout)
+
     # ---- programma
     def test_programma(self):
         r = self.ok("programma", "notepad")

@@ -1,6 +1,9 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = [
+#   "argon2-cffi",
+#   "cryptography",
+# ]
 # ///
 """Prova di prepara-immagine.py con dati sintetici: le librerie libyal sono sostituite da moduli finti in sys.modules.
 
@@ -13,14 +16,23 @@ uno script di shell finto nel PATH. Controlla: il rilevamento del formato dalla 
 dentro una partizione, la lettura della password da file, stdin e variabile d'ambiente (e che non compaia mai
 in stdout, stderr o nel riepilogo), il rifiuto di sovrascrivere, la scrittura in .part con rinomina finale e
 pulizia in caso d'errore, gli SHA-256, il ripiego su qemu-img per VDI e tutti i rami d'errore.
+
+Il lettore LUKS2 in Python è provato invece con volumi SINTETICI veri, costruiti qui con un'implementazione
+indipendente (intestazione, JSON, splitter anti-forense, cifratura con `cryptography`, KDF pbkdf2 a pochi giri o
+Argon2 con memoria minima): PBKDF2, Argon2id, Argon2i, aes-xts-plain64, aes-cbc-essiv:sha256, aes-cbc-plain64,
+settori da 512 e 4096, iv_tweak, keyslot diverso dallo 0, volume in una partizione, e i casi d'errore (password
+errata, digest non valido, cifrario non supportato, JSON corrotto, keyslot assente, immagine troncata...).
 """
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import io
 import json
 import os
+import base64
 import stat
+import struct
 import sys
 import tempfile
 import types
@@ -336,13 +348,16 @@ class ProvaPreparaImmagine(unittest.TestCase):
         self.assertEqual(r["formato"], "luks")
         self.assertEqual(self.uscita.read_bytes(), CONTENUTO)
 
-    def test_luks2_rifiutato_con_messaggio_chiaro(self):
+    def test_luks2_con_sola_firma_intestazione_troncata(self):
         self.scrivi_img("luks2")
         err = self.errore("--file-password", str(self.pw))
         self.assertIn("LUKS2", err)
-        self.assertIn("solo LUKS1", err)
-        self.assertNotIn("passphrase errata", err)
-        self.assertFalse(self.uscita.exists())
+        self.assertIn("intestazione", err)
+        self.assertNotIn("solo LUKS1", err)
+
+    def test_luks2_senza_passphrase(self):
+        self.scrivi_img("luks2")
+        self.assertIn("serve la passphrase", self.errore())
 
     def test_luks_apre_ma_resta_bloccato(self):
         self.scrivi_img("luks")
@@ -585,6 +600,376 @@ class ProvaPreparaImmagine(unittest.TestCase):
         w = pi.Finestra(self.img, 90, 500)                      # lunghezza troncata al file
         self.assertEqual(len(w.read(None)), 10)
         w.close()
+
+
+# --------------------------------------------------------------------------- LUKS2 sintetico
+
+PAYLOAD = (b"volume LUKS2 sintetico\n" + bytes(range(256)) * 70)[:16384]      # 16 KiB noti
+PASSWORD2 = "altra-pw-SINTETICA-0002"
+OFFSET_DATI = 65536
+
+
+def _diffondi(blocco, hash_):
+    n = hashlib.new(hash_).digest_size
+    out = b""
+    for i in range(0, len(blocco), n):
+        pezzo = blocco[i:i + n]
+        out += hashlib.new(hash_, struct.pack(">I", i // n) + pezzo).digest()[:len(pezzo)]
+    return out
+
+
+def _xor(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def af_dividi(master, strisce, hash_):
+    """Inverso di AF_merge: `strisce` strisce da len(master) byte (le prime casuali) da cui si ricostruisce il master."""
+    d = bytes(len(master))
+    parti = []
+    for _ in range(strisce - 1):
+        s_ = os.urandom(len(master))
+        parti.append(s_)
+        d = _diffondi(_xor(d, s_), hash_)
+    parti.append(_xor(d, master))
+    return b"".join(parti)
+
+
+def cifra(cifrario, chiave, dati, dim_settore, settore0=0):
+    """Cifratura indipendente dal lettore: un settore alla volta, IV = numero di settore da 512 (LE)."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    _, modo, iv = cifrario.split("-", 2)
+    out = b""
+    for i in range(len(dati) // dim_settore):
+        n = settore0 + i * (dim_settore // 512)
+        v = struct.pack("<QQ", n, 0)
+        if iv == "essiv:sha256":
+            v = Cipher(algorithms.AES(hashlib.sha256(chiave).digest()), modes.ECB()).encryptor().update(v)
+        m = modes.XTS(v) if modo == "xts" else modes.CBC(v)
+        e = Cipher(algorithms.AES(chiave), m).encryptor()
+        out += e.update(dati[i * dim_settore:(i + 1) * dim_settore]) + e.finalize()
+    return out
+
+
+def b64(x):
+    return base64.b64encode(x).decode()
+
+
+def kdf_json(tipo, passphrase, lung, hash_="sha256"):
+    """(json del KDF, chiave derivata) con parametri minimi per restare veloci."""
+    sale = os.urandom(32)
+    if tipo == "pbkdf2":
+        return ({"type": "pbkdf2", "hash": hash_, "iterations": 5, "salt": b64(sale)},
+                hashlib.pbkdf2_hmac(hash_, passphrase.encode(), sale, 5, lung))
+    from argon2.low_level import Type, hash_secret_raw
+    t = Type.ID if tipo == "argon2id" else Type.I
+    return ({"type": tipo, "time": 1, "memory": 64, "cpus": 1, "salt": b64(sale)},
+            hash_secret_raw(passphrase.encode(), sale, 1, 64, 1, lung, t))
+
+
+def costruisci_luks2(passphrase=PASSWORD, payload=PAYLOAD, *, kdf="pbkdf2", dati="aes-xts-plain64",
+                     slot="aes-xts-plain64", sector=512, iv_tweak=0, hash_af="sha256", strisce=8,
+                     id_slot="0", altri_slot=(), dimensione="dynamic", modifica=None, coda=0, json_grezzo=None):
+    """Un volume LUKS2 completo (intestazione da 16 KiB + keyslot + dati). `altri_slot`: [(id, passphrase)] di keyslot
+    che condividono lo stesso master key. `modifica(meta)` altera il JSON prima della serializzazione."""
+    lung = 32 if dati.startswith("aes-cbc") else 64
+    master = os.urandom(lung)
+    chiavi = [(id_slot, passphrase)] + list(altri_slot)
+    keyslots, area_dati, off = {}, b"", 32768
+    for i_s, pw in chiavi:
+        kj, chiave_area = kdf_json(kdf if i_s == id_slot else "pbkdf2", pw, 32 if slot.startswith("aes-cbc") else 64)
+        grezzo = af_dividi(master, strisce, hash_af)
+        dim_area = -(-len(grezzo) // 512) * 512
+        grezzo += bytes(dim_area - len(grezzo))
+        area_dati += bytes(off - 32768 - len(area_dati)) + cifra(slot, chiave_area, grezzo, 512)
+        keyslots[i_s] = {"type": "luks2", "key_size": lung, "af": {"type": "luks1", "stripes": strisce, "hash": hash_af},
+                         "area": {"type": "raw", "encryption": slot, "key_size": 32 if slot.startswith("aes-cbc") else 64,
+                                  "offset": str(off), "size": str(dim_area)}, "kdf": kj}
+        off += dim_area
+    assert off <= OFFSET_DATI
+    sale_d = os.urandom(32)
+    digest = hashlib.pbkdf2_hmac("sha256", master, sale_d, 7, 32)
+    meta = {"keyslots": keyslots, "tokens": {},
+            "segments": {"0": {"type": "crypt", "offset": str(OFFSET_DATI), "iv_tweak": str(iv_tweak), "size": dimensione,
+                               "encryption": dati, "sector_size": sector}},
+            "digests": {"0": {"type": "pbkdf2", "keyslots": [i for i, _ in chiavi], "segments": ["0"], "hash": "sha256",
+                              "iterations": 7, "salt": b64(sale_d), "digest": b64(digest)}},
+            "config": {"json_size": "12288", "keyslots_size": "16744448"}}
+    if modifica:
+        modifica(meta)
+    testo = json_grezzo if json_grezzo is not None else json.dumps(meta).encode()
+    testa = bytearray(4096)
+    testa[0:8] = b"LUKS\xba\xbe\x00\x02"
+    testa[8:16] = struct.pack(">Q", 16384)
+    testa[72:78] = b"sha256"
+    area_json = testo + bytes(12288 - len(testo))
+    cifrati = cifra(dati, master, payload + bytes(-len(payload) % sector), sector, iv_tweak) if dati.startswith("aes-") else payload
+    return (bytes(testa) + area_json + bytes(16384) + area_dati + bytes(OFFSET_DATI - 32768 - len(area_dati))
+            + cifrati + bytes(coda))
+
+
+class ProvaLuks2Sintetico(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.base = Path(self._d.name)
+        self.img = self.base / "volume.img"
+        self.uscita = self.base / "uscita.raw"
+        self.pw = self.base / "pw.txt"
+        self.pw.write_text(PASSWORD)                  # senza a-capo finale
+        self.pw.chmod(0o600)
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def prepara(self, volume, *extra, prefisso=0):
+        self.img.write_bytes(bytes(prefisso) + volume)
+        return lancia(["--immagine", str(self.img), "--uscita", str(self.uscita), "--file-password", str(self.pw), *extra])
+
+    def ok(self, volume, *extra, atteso=PAYLOAD, **kw):
+        codice, out, err = self.prepara(volume, *extra, **kw)
+        self.assertEqual(codice, 0, err)
+        for flusso in (out, err):
+            self.assertNotIn(PASSWORD, flusso)
+        r = json.loads(out)
+        dati = self.uscita.read_bytes()
+        self.assertEqual(dati[:len(atteso)], atteso)
+        self.assertEqual(r["uscita_sha256"], hashlib.sha256(dati).hexdigest())
+        self.assertEqual(r["uscita_dimensione"], len(dati))
+        self.assertTrue(r["segreto_usato"])
+        self.assertEqual(r["formato"], "luks")
+        self.assertIn("LUKS2 in Python", r["strumento"])
+        return r
+
+    def errore(self, volume, *extra, **kw):
+        codice, out, err = self.prepara(volume, *extra, **kw)
+        self.assertEqual(codice, 1, out)
+        for flusso in (out, err):
+            self.assertNotIn(PASSWORD, flusso)
+            self.assertNotIn(PASSWORD2, flusso)
+        self.assertFalse(self.uscita.exists())
+        self.assertFalse(Path(str(self.uscita) + ".part").exists())
+        return err
+
+    # ---- successo
+    def test_pbkdf2_xts_512(self):
+        r = self.ok(costruisci_luks2())
+        self.assertEqual(r["luks2"]["kdf"], "pbkdf2")
+        self.assertEqual(r["luks2"]["keyslot"], 0)
+        self.assertEqual(r["luks2"]["cifrario_dati"], "aes-xts-plain64")
+        self.assertEqual(r["luks2"]["offset_dati_byte"], OFFSET_DATI)
+        self.assertNotIn("argon2_memoria_mib", r["luks2"])
+        self.assertEqual(r["uscita_dimensione"], len(PAYLOAD))
+
+    def test_argon2id_e_argon2i(self):
+        r = self.ok(costruisci_luks2(kdf="argon2id"))
+        self.assertEqual((r["luks2"]["kdf"], r["luks2"]["argon2_memoria_mib"]), ("argon2id", 0))
+        self.assertEqual(self.ok_di(costruisci_luks2(kdf="argon2i"))["luks2"]["kdf"], "argon2i")
+
+    def ok_di(self, volume, **kw):
+        self.uscita.unlink(missing_ok=True)
+        return self.ok(volume, **kw)
+
+    def test_cbc_essiv_e_cbc_plain64(self):
+        self.ok(costruisci_luks2(dati="aes-cbc-essiv:sha256", slot="aes-cbc-essiv:sha256"))
+        self.ok_di(costruisci_luks2(dati="aes-cbc-plain64", slot="aes-cbc-plain64"))
+
+    def test_settori_4096_con_iv_tweak(self):
+        r = self.ok(costruisci_luks2(sector=4096, iv_tweak=5))
+        self.assertEqual((r["luks2"]["sector_size"], r["luks2"]["iv_tweak"]), (4096, 5))
+
+    def test_hash_af_sha1_e_sha512(self):
+        self.ok(costruisci_luks2(hash_af="sha1", strisce=5))
+        self.ok_di(costruisci_luks2(hash_af="sha512", strisce=3))
+
+    def test_keyslot_diverso_dallo_zero(self):
+        v = costruisci_luks2(id_slot="1", altri_slot=[("0", PASSWORD2)])     # il keyslot 0 è di un'altra passphrase
+        r = self.ok(v)
+        self.assertEqual(r["luks2"]["keyslot"], 1)
+
+    def test_keyslot_non_validi_saltati(self):
+        def mod(m):
+            m["keyslots"]["9"] = {"type": "luks2-reencrypt"}                  # tipo diverso: saltato
+            m["keyslots"]["8"] = {"type": "luks2", "key_size": 64}            # senza digest: saltato
+            m["keyslots"]["x"] = "non un dict"
+        self.ok(costruisci_luks2(modifica=mod))
+
+    def test_dimensione_esplicita_e_non_multipla(self):
+        self.ok(costruisci_luks2(dimensione="16384", coda=0), atteso=PAYLOAD)
+        r = self.ok_di(costruisci_luks2(coda=100))                            # coda da 100 byte: non è un settore intero
+        self.assertEqual(r["uscita_dimensione"] % 512, 0)
+
+    def test_volume_dentro_una_partizione(self):
+        v = costruisci_luks2()
+        r = self.ok(v, "--settore", "8", "--n-settori", str(len(v) // 512), prefisso=8 * 512)
+        self.assertEqual(r["sorgente_offset_byte"], 4096)
+
+    def test_password_da_stdin_e_ambiente(self):
+        self.img.write_bytes(costruisci_luks2())
+        for extra, kw in ((["--password-stdin"], {"stdin": PASSWORD + "\n"}), (["--var-password", "PW_PROVA"], {"env": {"PW_PROVA": PASSWORD}})):
+            self.uscita.unlink(missing_ok=True)
+            codice, out, err = lancia(["--immagine", str(self.img), "--uscita", str(self.uscita), *extra], **kw)
+            self.assertEqual(codice, 0, err)
+            self.assertEqual(self.uscita.read_bytes()[:len(PAYLOAD)], PAYLOAD)
+
+    def test_formato_forzato_luks(self):
+        self.img.write_bytes(costruisci_luks2())
+        codice, _, err = lancia(["--immagine", str(self.img), "--uscita", str(self.uscita), "--formato", "luks",
+                                 "--file-password", str(self.pw)])
+        self.assertEqual(codice, 0, err)
+
+    # ---- errori
+    def test_password_errata(self):
+        self.pw.write_text("sbagliata")
+        err = self.errore(costruisci_luks2())
+        self.assertIn("passphrase errata", err)
+        self.assertIn("keyslot 0", err)
+        self.assertNotIn("sbagliata", err)
+
+    def test_digest_non_valido(self):
+        def mod(m):
+            m["digests"]["0"]["digest"] = b64(bytes(32))
+        self.assertIn("passphrase errata", self.errore(costruisci_luks2(modifica=mod)))
+
+    def test_digest_tipo_o_base64_non_validi(self):
+        def tipo(m): m["digests"]["0"]["type"] = "argon2"
+        self.assertIn("digest", self.errore(costruisci_luks2(modifica=tipo)))
+        def b(m): m["digests"]["0"]["salt"] = "###"
+        self.assertIn("base64", self.errore(costruisci_luks2(modifica=b)))
+        def v(m): m["digests"]["0"]["digest"] = ""
+        self.assertIn("passphrase errata", self.errore(costruisci_luks2(modifica=v)))
+
+    def test_cifrario_dati_non_supportato(self):
+        for c in ("serpent-xts-plain64", "aes-xts-essiv:sha256", "aes-lrw-plain64", "aes", None):
+            def mod(m, c=c): m["segments"]["0"]["encryption"] = c
+            err = self.errore(costruisci_luks2(modifica=mod))
+            self.assertIn("cifrario", err)
+            self.assertIn("non supportato" if c else "mancante", err)
+
+    def test_cifrario_keyslot_non_supportato(self):
+        def mod(m): m["keyslots"]["0"]["area"]["encryption"] = "twofish-xts-plain64"
+        self.assertIn("non supportato", self.errore(costruisci_luks2(modifica=mod)))
+
+    def test_chiave_di_lunghezza_non_valida(self):
+        def xts(m): m["keyslots"]["0"]["area"]["key_size"] = 48
+        self.assertIn("chiave di 48 byte", self.errore(costruisci_luks2(modifica=xts)))
+        def cbc(m): m["keyslots"]["0"]["area"]["key_size"] = 20
+        self.assertIn("chiave di 20 byte", self.errore(costruisci_luks2(slot="aes-cbc-plain64", modifica=cbc)))
+
+    def test_json_corrotto(self):
+        for grezzo in (b"{non e' json", b"\xff\xfe\xfd", b"[1, 2]"):
+            err = self.errore(costruisci_luks2(json_grezzo=grezzo))
+            self.assertIn("LUKS2", err)
+            self.assertTrue("JSON" in err, err)
+
+    def test_sezioni_json_mancanti(self):
+        for sezione in ("keyslots", "digests", "segments"):
+            def mod(m, sezione=sezione): del m[sezione]
+            self.assertIn(f"sezione {sezione}", self.errore(costruisci_luks2(modifica=mod)))
+
+    def test_keyslot_assente(self):
+        def mod(m): m["keyslots"] = {}
+        self.assertIn("nessun keyslot utilizzabile", self.errore(costruisci_luks2(modifica=mod)))
+        def solo_tipo(m): m["keyslots"]["0"]["type"] = "altro"
+        self.assertIn("nessun keyslot utilizzabile", self.errore(costruisci_luks2(modifica=solo_tipo)))
+
+    def test_intestazione_troncata_o_con_dimensione_assurda(self):
+        v = costruisci_luks2()
+        self.assertIn("intestazione assente o troncata", self.errore(v[:2000]))
+        self.assertIn("area JSON troncata", self.errore(v[:8000]))
+        sbagliato = bytearray(v); sbagliato[8:16] = struct.pack(">Q", 100)
+        self.assertIn("dimensione dell'intestazione non valida", self.errore(bytes(sbagliato)))
+        enorme = bytearray(v); enorme[8:16] = struct.pack(">Q", 1 << 40)
+        self.assertIn("dimensione dell'intestazione non valida", self.errore(bytes(enorme)))
+
+    def test_requisiti_obbligatori_integrita_segmenti(self):
+        def req(m): m["config"]["requirements"] = {"mandatory": ["online-reencrypt"]}
+        self.assertIn("online-reencrypt", self.errore(costruisci_luks2(modifica=req)))
+        def integ(m): m["segments"]["0"]["integrity"] = {"type": "hmac(sha256)"}
+        self.assertIn("integrità", self.errore(costruisci_luks2(modifica=integ)))
+        def due(m): m["segments"]["1"] = copy.deepcopy(m["segments"]["0"])
+        self.assertIn("segmenti non supportati", self.errore(costruisci_luks2(modifica=due)))
+        def lineare(m): m["segments"]["0"]["type"] = "linear"
+        self.assertIn("segmenti non supportati", self.errore(costruisci_luks2(modifica=lineare)))
+
+    def test_campi_non_validi(self):
+        casi = {
+            "sector_size": (lambda m: m["segments"]["0"].update(sector_size=777), "sector_size 777"),
+            "offset": (lambda m: m["segments"]["0"].update(offset="abc"), "segments.offset"),
+            "negativo": (lambda m: m["segments"]["0"].update(iv_tweak="-1"), "negativo"),
+            "oltre": (lambda m: m["segments"]["0"].update(offset=str(1 << 30)), "oltre la fine"),
+            "troppo grande": (lambda m: m["segments"]["0"].update(size=str(1 << 30)), "troncata"),
+            "kdf": (lambda m: m["keyslots"]["0"]["kdf"].update(type="scrypt"), "KDF 'scrypt'"),
+            "salt": (lambda m: m["keyslots"]["0"]["kdf"].update(salt="@@@"), "base64"),
+            "giri": (lambda m: m["keyslots"]["0"]["kdf"].update(iterations=0), "iterations"),
+            "hash kdf": (lambda m: m["keyslots"]["0"]["kdf"].update(hash="md5"), "hash 'md5'"),
+            "hash af": (lambda m: m["keyslots"]["0"]["af"].update(hash="md5"), "hash 'md5'"),
+            "af tipo": (lambda m: m["keyslots"]["0"]["af"].update(type="altro"), "splitter"),
+            "area": (lambda m: m["keyslots"]["0"]["area"].update(size="100"), "area del keyslot 0"),
+            "area tipo": (lambda m: m["keyslots"]["0"]["area"].update(type="journal"), "area del keyslot 0"),
+            "area fuori": (lambda m: m["keyslots"]["0"]["area"].update(offset=str(1 << 40)), "oltre la fine"),
+            "strisce": (lambda m: m["keyslots"]["0"]["af"].update(stripes=0), "più piccola"),
+            "kdf mancante": (lambda m: m["keyslots"]["0"].pop("kdf"), "sezione keyslots.kdf"),
+        }
+        for nome, (mod, atteso) in casi.items():
+            with self.subTest(nome):
+                self.assertIn(atteso, self.errore(costruisci_luks2(modifica=mod)))
+
+    def test_parametri_argon2_non_validi(self):
+        def mod(m): m["keyslots"]["0"]["kdf"]["memory"] = 1
+        self.assertIn("Argon2 non validi", self.errore(costruisci_luks2(kdf="argon2id", modifica=mod)))
+
+    def test_argon2_fallisce_o_manca(self):
+        import argon2.low_level as al
+        vero = al.hash_secret_raw
+        v = costruisci_luks2(kdf="argon2id")
+        def boom(*a, **k): raise MemoryError("senza memoria")
+        al.hash_secret_raw = boom
+        try:
+            err = self.errore(v)
+        finally:
+            al.hash_secret_raw = vero
+        self.assertIn("Argon2 non è riuscito", err)
+        self.assertIn("MemoryError", err)
+        sys.modules["argon2.low_level"] = None
+        try:
+            self.assertIn("argon2-cffi non è disponibile", self.errore(v))
+        finally:
+            sys.modules["argon2.low_level"] = al
+
+    def test_cryptography_mancante(self):
+        v = costruisci_luks2()
+        salvati = {k: m for k, m in sys.modules.items() if k == "cryptography" or k.startswith("cryptography.")}
+        sys.modules["cryptography"] = None
+        try:
+            self.assertIn("cryptography non è disponibile", self.errore(v))
+        finally:
+            sys.modules.update(salvati)
+
+    def test_immagine_troncata_durante_la_lettura(self):
+        v = costruisci_luks2(dimensione="16384")
+        self.img.write_bytes(v)
+        f = pi.Finestra(self.img)
+        lettore, _ = pi.apri_luks2(f, pi.Segreto(PASSWORD), None)
+        f._f.close()
+        f._f = open(self.base / "vuoto", "wb+")                  # il file sparisce da sotto: lettura vuota
+        with self.assertRaisesRegex(pi.ErrorePreparazione, "finisce prima"):
+            lettore.leggi(1024)
+        f.close()
+
+    def test_letture_piccole_e_oltre_la_fine(self):
+        self.img.write_bytes(costruisci_luks2(dimensione="16384", sector=4096))
+        f = pi.Finestra(self.img)
+        lettore, _ = pi.apri_luks2(f, pi.Segreto(PASSWORD), None)
+        pezzi = [lettore.leggi(100), lettore.leggi(5000), lettore.leggi(1 << 20), lettore.leggi(10)]
+        self.assertEqual(b"".join(pezzi), PAYLOAD)
+        self.assertEqual(pezzi[3], b"")
+        self.assertEqual(lettore.oggetto.get_size(), len(PAYLOAD))
+        lettore.chiudi()
+        f.close()
+
+    def test_af_unisci_strisce_insufficienti(self):
+        with self.assertRaisesRegex(pi.ErrorePreparazione, "più piccola"):
+            pi.af_unisci(bytes(10), 64, 4, "sha256")
+        self.assertEqual(pi.af_unisci(af_dividi(b"k" * 40, 4, "sha1"), 40, 4, "sha1"), b"k" * 40)   # lunghezza non multipla dell'hash
 
 
 if __name__ == "__main__":

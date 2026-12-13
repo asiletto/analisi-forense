@@ -115,3 +115,11 @@ ingresso = [
   "root/.local/share/recently-used.xbel",
 ]
 tipi = ["Trash", "Recent Files"]
+
+[[parser]]
+nome = "file-cancellati-ext"
+script = "scripts/file_cancellati_ext.py"
+descrizione = "File cancellati su ext2/3/4: inode non allocati (ils) e copie dei blocchi di inode e di cartella nel journal jbd2 (tecnica ext3grep/extundelete, Python puro): nome, percorso, date con dtime, blocchi, riuso dei blocchi, hash SHA-256 e tipo del contenuto letti in flusso (mai su disco)"
+ingresso = []
+flusso = true
+tipi = ["File cancellati recuperati (ext)"]

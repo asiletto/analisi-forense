@@ -1,0 +1,70 @@
+# Registro dei parser della skill artefatti-android (acquisizione logica / full file system della partizione /data
+# di un telefono Android: cartella estratta o archivio TAR, anche .tar.gz).
+#
+# Stesso contratto degli altri parser (lib/CONTRATTO-PARSER.md). I modelli partono da `**/<cartella>`: funzionano sia
+# con la radice del TAR (`data/data/<pacchetto>/...`, `data/system/...`) sia con una cartella che parte da `data/` o
+# da `<pacchetto>/` (utenti secondari: `data/user/<n>/<pacchetto>/...`).
+#
+# Nessun nome consolidato dello strumento di riferimento per SMS/MMS, chiamate, contatti, uso app, Bluetooth,
+# impostazioni: gruppo "Nostri" con nome italiano. Si riusano i nomi consolidati "Installed Programs",
+# "User Accounts", "Network Profiles", "Operating System Information".
+#
+# Cronologia di Chrome su Android: gli stessi database di Chrome per Windows, letti dal parser `sqlite-browser`
+# di artefatti-browser (ingresso `**/com.android.chrome/app_chrome/Default/...`).
+#
+# La cifratura FBE (Android 7+) rende illeggibili i file di /data se l'acquisizione non è già decifrata: i parser
+# lo dicono con un errore per file ("non comincia con la firma SQLite"), non falliscono in silenzio.
+
+[[parser]]
+nome = "messaggi-android"
+script = "scripts/messaggi.py"
+descrizione = "SMS/MMS del provider di sistema (mmssms.db) e messaggi di Google Messages (bugle_db, con WAL): un hit per messaggio"
+ingresso = [
+  "**/com.android.providers.telephony/databases/mmssms.db{,-wal}",
+  "**/com.google.android.apps.messaging/databases/bugle_db{,-wal}",
+]
+tipi = ["Messaggi Android"]
+
+[[parser]]
+nome = "chiamate-contatti-android"
+script = "scripts/rubrica.py"
+descrizione = "Registro chiamate (calllog.db, o contacts2.db nelle versioni vecchie) e contatti (contacts2.db)"
+ingresso = [
+  "**/com.android.providers.contacts/databases/{calllog,contacts2}.db{,-wal}",
+]
+tipi = ["Registro chiamate Android", "Contatti Android"]
+
+[[parser]]
+nome = "app-android"
+script = "scripts/app.py"
+descrizione = "Pacchetti installati (packages.xml in testo o ABX, packages.list) con date di installazione/aggiornamento; usagestats XML (Android fino al 9; protobuf dichiarato non decodificato)"
+ingresso = [
+  "**/system/packages.xml",
+  "**/system/packages.list",
+  "**/system/usagestats/*/*/*",
+  "**/system_ce/*/usagestats/*/*",
+]
+tipi = ["Installed Programs", "Uso app Android"]
+
+[[parser]]
+nome = "dispositivo-android"
+script = "scripts/dispositivo.py"
+descrizione = "Account (solo nome e tipo, da accounts_ce/de.db), build.prop e impostazioni di sistema in lista bianca (settings_*.xml, testo o ABX)"
+ingresso = [
+  "**/system_ce/*/accounts_ce.db{,-wal}",
+  "**/system_de/*/accounts_de.db{,-wal}",
+  "**/build.prop",
+  "**/system/users/*/settings_{global,secure,system}.xml",
+]
+tipi = ["User Accounts", "Operating System Information", "Impostazioni Android"]
+
+[[parser]]
+nome = "connettivita-android"
+script = "scripts/connettivita.py"
+descrizione = "Reti Wi-Fi salvate (WifiConfigStore.xml, senza chiavi) e dispositivi Bluetooth (bt_config.conf, senza chiavi di legame)"
+ingresso = [
+  "**/misc/apexdata/com.android.wifi/WifiConfigStore.xml",
+  "**/misc/wifi/WifiConfigStore.xml",
+  "**/misc/bluedroid/bt_config.conf",
+]
+tipi = ["Network Profiles", "Dispositivi Bluetooth Android"]

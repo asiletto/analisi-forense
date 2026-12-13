@@ -1,0 +1,138 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Prova di lib/android.py: Database (WAL, firma), lettura tollerante allo schema, tempo, ABX e XML ostile.
+
+    uv run plugins/forense/skills/artefatti-android/prove/prova_android_lib.py
+"""
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sintetici_android as S   # noqa: E402
+import android                   # noqa: E402
+import casodb                    # noqa: E402
+
+
+class FintoEs:
+    def __init__(self):
+        self.avvisi = []
+
+    def avviso(self, messaggio, **_k):
+        self.avvisi.append(messaggio)
+
+
+class FintoCaso:
+    def __init__(self, cartella):
+        self.cartella_log = Path(cartella)
+
+
+class ProvaDatabase(unittest.TestCase):
+    def test_non_sqlite_e_tollerante_allo_schema(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            caso, es = FintoCaso(base), FintoEs()
+            cifrato = S.scrivi(base / "cifrato.db", b"\x8f\x01" * 100)
+            self.assertFalse(android.e_sqlite(cifrato))
+            self.assertFalse(android.e_sqlite(base / "inesistente.db"))
+            with self.assertRaises(android.ErroreFormato):
+                android.Database(cifrato, caso, es, 1)
+            db = S.sqlite(base / "a.db", "CREATE TABLE t(a INT, b TEXT); INSERT INTO t VALUES (2,'y'),(1,'x');")
+            with android.Database(db, caso, es, 1) as d1:
+                self.assertEqual(d1.tabelle(), {"t"})
+                self.assertEqual(d1.colonne("t"), ["a", "b"])
+                righe = list(d1.leggi("t", ["a", "b", "c_assente"], ordine="a"))
+                self.assertEqual([r["a"] for r in righe], [1, 2])
+                self.assertTrue(all(r["c_assente"] is None for r in righe))
+                self.assertEqual(len(list(d1.leggi("t", ["a"], ordine="non_c_e"))), 2)
+                self.assertEqual(list(d1.leggi("t", ["tutte", "assenti"])), [])
+                self.assertEqual(list(d1.leggi("non_esiste", ["a"])), [])
+                self.assertEqual(android._ident('a"b'), '"a""b"')
+            self.assertEqual(es.avvisi, [])
+
+    def test_wal_letto_su_copia_temporanea(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            es = FintoEs()
+            db = S.bugle(base / "bugle_db", con_wal=True)
+            self.assertGreater(db.with_name("bugle_db-wal").stat().st_size, 0)
+            antes = db.read_bytes()
+            with android.Database(db, FintoCaso(base), es, 7) as d1:
+                n = d1.con.execute("SELECT count(*) FROM messages").fetchone()[0]
+                tmp = d1._tmp
+            self.assertEqual(n, 8)                             # 7 nel database + 1 solo nel WAL
+            self.assertEqual(len(es.avvisi), 1)
+            self.assertFalse(Path(tmp).exists())               # copia temporanea cancellata
+            self.assertEqual(db.read_bytes(), antes)           # evidenza intatta
+
+
+class ProvaTempo(unittest.TestCase):
+    def test_conversioni(self):
+        self.assertEqual(android.ms(S.MS_2020).iso, "2020-01-02T03:04:05.000000Z")
+        self.assertEqual(android.secondi(S.S_2020).iso, "2020-01-02T03:04:05.000000Z")
+        self.assertEqual(android.ms("1577934245000").iso, "2020-01-02T03:04:05.000000Z")
+        for vuoto in (None, 0, -5, "", "abc", True):
+            self.assertIsNone(android.ms(vuoto))
+            self.assertIsNone(android.secondi(vuoto))
+        self.assertEqual((android.si_no(1), android.si_no(0), android.si_no(None), android.si_no("x")),
+                         ("sì", "no", None, None))
+
+
+class ProvaAbx(unittest.TestCase):
+    def test_tutti_i_tipi(self):
+        a = S.Abx().start("radice")
+        a.attr("s", "testo").attr("i", "interno", "interned").attr("i2", "interno", "interned")
+        a.attr("n", None, "null").attr("vero", None, "true").attr("falso", None, "false")
+        a.attr("int", -5, "int").attr("ih", 255, "inthex").attr("l", -9, "long").attr("lh", 4095, "longhex")
+        a.attr("f", 1.5, "float").attr("d", 2.25, "double").attr("h", b"\x01\xab", "hex").attr("b", b"ciao", "b64")
+        a.start("figlio").testo("a").testo("b", token=5).end("figlio")
+        a.grezzo(6 | (2 << 4), b"\x00\x01x").grezzo(8 | (2 << 4), b"\x00\x01x").grezzo(10 | (2 << 4), b"\x00\x01x")
+        a.end("radice")
+        r = android.decodifica_abx(a.fine())
+        self.assertEqual(r.attrib, {"s": "testo", "i": "interno", "i2": "interno", "n": "", "vero": "true",
+                                    "falso": "false", "int": "-5", "ih": "ff", "l": "-9", "lh": "fff", "f": "1.5",
+                                    "d": "2.25", "h": "01ab", "b": "Y2lhbw=="})
+        self.assertEqual(r.find("figlio").text, "ab")
+
+    def test_errori(self):
+        casi = {
+            "firma": b"XXXX",
+            "troncato": b"ABX\x00\x10\x23\x00",
+            "indice": b"ABX\x00\x10\x32\x00\x05",
+            "token": b"ABX\x00\x10\x0e",
+            "chiusura": S.Abx().start("a").end("b").fine(),
+            "chiusura_vuota": b"ABX\x00\x10\x33\xff\xff\x00\x01x",
+            "attributo_fuori": S.Abx().attr("x", "y").fine(),
+            "due_radici": S.Abx().start("a").end("a").start("b").end("b").fine(),
+            "vuoto": S.Abx().fine(),
+            "non_chiuso": S.Abx().start("a").fine(),
+            "tipo_sconosciuto": b"ABX\x00\x10\x32\xff\xff\x00\x01a\xef\x00\x00\x0e",
+        }
+        for nome, dati in casi.items():
+            with self.subTest(nome), self.assertRaises(android.ErroreFormato):
+                android.decodifica_abx(dati)
+
+    def test_leggi_xml(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            self.assertEqual(android.leggi_xml(S.scrivi(base / "t.xml", "<a><b/></a>")).tag, "a")
+            self.assertEqual(android.leggi_xml(S.scrivi(base / "b.xml", S.settings_abx())).tag, "settings")
+            for nome, dati in (("e.xml", '<!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>'), ("r.xml", "<a>"),
+                               ("q.xml", "<!DOCTYPE a><a/>")):
+                with self.subTest(nome), self.assertRaises(android.ErroreFormato):
+                    android.leggi_xml(S.scrivi(base / nome, dati))
+            grande = S.scrivi(base / "g.xml", "<a/>")
+            android.XML_MAX, vecchio = 2, android.XML_MAX
+            try:
+                with self.assertRaises(android.ErroreFormato):
+                    android.leggi_xml(grande)
+            finally:
+                android.XML_MAX = vecchio
+
+
+if __name__ == "__main__":
+    unittest.main()

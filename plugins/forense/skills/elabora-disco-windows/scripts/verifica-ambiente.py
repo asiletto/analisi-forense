@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON; e gli strumenti facoltativi dichiarati (Volatility 3, librerie libyal per i dischi QCOW2/BitLocker/LUKS/LVM2, qemu-img per VDI).
+"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON; e gli strumenti facoltativi dichiarati (Volatility 3, librerie libyal (e argon2-cffi/cryptography per LUKS2) per i dischi QCOW2/BitLocker/LUKS/LVM2, qemu-img per VDI).
 
     uv run verifica-ambiente.py [--json]
 
@@ -52,7 +52,7 @@ def controlla() -> dict:
 
     trovati = immagine.strumenti()
     for nome, percorso in trovati.items():
-        voce(nome, percorso is not None, percorso or "assente", indispensabile=nome not in ("blkls", "fiwalk"))
+        voce(nome, percorso is not None, percorso or "assente", indispensabile=nome not in ("blkls", "fiwalk", "ils", "jls", "jcat"))
     if trovati.get("mmls"):
         voce("versione Sleuth Kit", True, _uscita(["mmls", "-V"]))
     if trovati.get("img_stat"):
@@ -81,7 +81,7 @@ def controlla() -> dict:
          "skill artefatti-memoria" if uv else "serve uv", indispensabile=False)
     voce("librerie libyal (QCOW2, BitLocker, LUKS, LVM2)", uv is not None,
          "installate da uv al primo lancio di prepara-immagine.py (libqcow-python, libbde-python, libluksde-python, "
-         "libvslvm-python: ruote precompilate, nessun compilatore, nessun root, nessun FUSE)" if uv else "serve uv",
+         "libvslvm-python; per LUKS2 anche argon2-cffi e cryptography: ruote precompilate, nessun compilatore, nessun root, nessun FUSE)" if uv else "serve uv",
          indispensabile=False)
     for nome, uso, come in STRUMENTI_FACOLTATIVI:
         p = shutil.which(nome)

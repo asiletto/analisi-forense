@@ -1,7 +1,7 @@
 """immagine — accesso in sola lettura a un'immagine di disco tramite The Sleuth Kit.
 
 Usa i comandi `mmls`, `fsstat`, `fls`, `icat`, `img_stat`, `img_cat` (con libewf per
-gli E01). Nessuna libreria compilata: solo sottoprocessi e libreria standard.
+gli E01); per il recupero dei file cancellati su ext2/3/4 anche `ils`, `jls`, `jcat`. Nessuna libreria compilata: solo sottoprocessi e libreria standard.
 Tutti i comandi girano con TZ=UTC.
 
 Regola sui file sospetti. Dall'immagine si copiano su disco SOLO file di sistema che
@@ -29,7 +29,8 @@ from typing import Iterator
 
 import tempo
 
-STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls", "fiwalk")
+STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls", "fiwalk",
+                       "ils", "jls", "jcat")
 _BLOCCO = 1 << 20
 _AMBIENTE = dict(os.environ, TZ="UTC", LC_ALL="C")
 
@@ -162,9 +163,9 @@ DA_PREPARARE = {
     "VDI": "convertirla prima in raw, per esempio con `qemu-img convert -O raw`",
     "LUKS": "aprirla prima in sola lettura con la passphrase o la chiave (per esempio `cryptsetup open --readonly`) "
             "e acquisire il raw del volume decifrato",
-    "LUKS2": "aprirla in sola lettura in un Linux isolato con `cryptsetup open --readonly` e la passphrase, "
-             "acquisire con `dd` il raw del volume decifrato e poi elaborare quel raw (la libreria libluksde "
-             "usata da prepara-immagine.py legge solo LUKS1)",
+    "LUKS2": "decifrarla con `prepara-immagine.py` (lettore LUKS2 in Python, senza cryptsetup né root) con la passphrase "
+             "in un file; in alternativa aprirla in sola lettura con `cryptsetup open --readonly` in un Linux isolato "
+             "e acquisire con `dd` il raw del volume decifrato",
     "BitLocker": "sbloccarla prima con la password o la chiave di ripristino (per esempio con libbde o dislocker) "
                  "e acquisire il raw del volume decifrato",
     "LVM2": "attivare prima i volumi logici in sola lettura e acquisire il raw del volume logico",
@@ -563,6 +564,35 @@ class Immagine:
             if m and m.group(1).strip() and chiave not in fs:     # un valore vuoto lascia spazio all'alternativa
                 fs[chiave] = m.group(1).strip()
         return fs or None
+
+    # ---- ext2/3/4: inode non allocati, journal, byte grezzi (recupero dei file cancellati, lib/ext_cancellati.py)
+    def testo_fsstat(self, settore: int) -> str:
+        """L'uscita completa di `fsstat` (geometria del file system, gruppi di blocchi)."""
+        return str(_esegui(["fsstat", "-o", str(settore), self._img], tempo_max=600))
+
+    def testo_ils(self, settore: int) -> str:
+        """L'uscita di `ils` (inode non allocati e usati: modo, uid/gid, dimensione, date), separata da '|'."""
+        return str(_esegui(["ils", "-o", str(settore), self._img], tempo_max=3600))
+
+    def testo_jls(self, settore: int, inode_giornale: int | None = None) -> str:
+        """L'uscita di `jls` (elenco delle voci del journal)."""
+        arg = ["jls", "-o", str(settore), self._img] + ([str(inode_giornale)] if inode_giornale else [])
+        return str(_esegui(arg, tempo_max=3600))
+
+    def blocco_giornale(self, settore: int, blocco: int, inode_giornale: int | None = None) -> bytes:
+        """Il blocco `blocco` del journal (`jcat`), numerato dall'inizio del journal (0 = superblocco del journal)."""
+        arg = ["jcat", "-o", str(settore), self._img] + ([str(inode_giornale)] if inode_giornale else []) + [str(blocco)]
+        return bytes(_esegui(arg, dati=True, tempo_max=300))
+
+    def settori(self, primo: int, ultimo: int) -> bytes:
+        """I settori da `primo` a `ultimo` (inclusi, numerati dall'inizio dell'immagine) in memoria (`img_cat`)."""
+        inizio = ["-s", str(primo)] if primo else []              # img_cat rifiuta "-s 0" (TSK 4.12): si omette
+        return bytes(_esegui(["img_cat", *inizio, "-e", str(ultimo), self._img], dati=True, tempo_max=600))
+
+    def flusso_settori(self, primo: int, ultimo: int) -> "contextmanager":
+        """Come `settori`, ma come flusso di byte (`.read(n)`), senza tenere tutto in memoria."""
+        inizio = ["-s", str(primo)] if primo else []
+        return self._flusso_comando(["img_cat", *inizio, "-e", str(ultimo), self._img])
 
     # ---- elenco dei file
     def bodyfile(self, settore: int, destinazione: str | os.PathLike) -> int:

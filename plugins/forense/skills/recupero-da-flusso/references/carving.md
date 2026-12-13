@@ -27,7 +27,8 @@ strumenti forensi, fuori dalla cartella di lavoro protetta dall'antivirus.
 | Slack | `blkls -s -o SETTORE IMG` | riga `non_allocato`, percorso `slack dei file` | offset nel flusso di slack |
 
 L'offset nel flusso del **non allocato** e dello **slack** non è l'offset fisico sul disco: `blkls` salta i
-cluster allocati e concatena i liberi. Per risalire al settore fisico serve `blkcalc`. L'offset nel **pagefile**
+cluster allocati e concatena i liberi. Per risalire al settore fisico serve `blkcalc`: lo fa da solo il parser
+(`lib/attribuzione.py`, campi `Blocco Volume`, `Stato Blocco`, `Inode Proprietario`, `File Proprietario`, `Attribuzione`; vedi SKILL.md). L'offset nel **pagefile**
 e in **hiberfil** è invece l'offset dentro quel file, identico a quello che lo strumento di riferimento scrive come `File Offset N`.
 
 La capacità di leggere questi flussi è in `lib/immagine.py`: `flusso_non_allocato(settore)`,

@@ -5,9 +5,11 @@
 #   "libbde-python",
 #   "libluksde-python",
 #   "libvslvm-python",
+#   "argon2-cffi",
+#   "cryptography",
 # ]
 # ///
-"""Prepara un contenitore o un volume che Sleuth Kit non legge (QCOW2, BitLocker, LUKS1, LVM2, VDI) e ne scrive il raw.
+"""Prepara un contenitore o un volume che Sleuth Kit non legge (QCOW2, BitLocker, LUKS1/LUKS2, LVM2, VDI) e ne scrive il raw.
 
     uv run prepara-immagine.py --immagine IMMAGINE --uscita RAW [--formato auto|qcow2|bitlocker|luks|lvm2|vdi]
                                [--settore N] [--byte-settore 512] [--n-settori N]
@@ -24,8 +26,12 @@
   dello standard input, --var-password il contenuto di una variabile d'ambiente. Con --chiave-ripristino la
   stringa è la chiave di ripristino BitLocker (48 cifre a gruppi di 6). Non viene mai stampata né registrata.
 - --uscita non deve esistere: si scrive in USCITA.part e si rinomina alla fine; in caso d'errore il .part è tolto.
-- LUKS: solo LUKS1. LUKS2 (il predefinito di cryptsetup moderno) non è letto da libluksde: lo script si ferma
-  con un messaggio chiaro; per LUKS2 serve cryptsetup in un Linux isolato.
+- LUKS1 è letto da libluksde. LUKS2 (il predefinito di cryptsetup moderno), che libluksde non legge, è decifrato
+  da codice Python dello script (argon2-cffi per Argon2id/Argon2i, cryptography per AES, hashlib per PBKDF2):
+  KDF argon2id/argon2i/pbkdf2, keyslot con splitter anti-forense, digest pbkdf2, segmento aes-xts-plain64 o
+  aes-cbc-essiv:sha256 (anche aes-cbc-plain64), settori da 512 o 4096 byte. Altri cifrari: errore chiaro.
+  Argon2 usa la memoria del keyslot (di solito 1 GiB, fino a oltre 4): lo script la dichiara nel riepilogo.
+  Il LUKS2 con integrità (dm-integrity), la ricifratura in corso e i keyslot a token/chiave esterna non sono letti.
 - LVM2: un volume logico per volta (--volume-logico NOME); senza il nome, se i volumi sono più d'uno,
   lo script li elenca e si ferma.
 - Su stdout esce una riga JSON: formato, parametri, SHA-256 della sorgente (tutta, o della sola finestra
@@ -38,11 +44,15 @@ non hanno byte contigui da leggere così. Il raw è però scritto una volta sola
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
+import hmac
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -265,22 +275,16 @@ def apri_bitlocker(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore,
 
 
 def apri_luks(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict]:
-    pyluksde = _importa("pyluksde", "libluksde-python")
-    v = pyluksde.volume()
+    """LUKS1 con libluksde (provata con cryptsetup reale); LUKS2, che libluksde non legge, con il lettore Python."""
     if not segreto:
         raise ErrorePreparazione("LUKS: serve la passphrase (--file-password, --password-stdin o --var-password)")
     f.seek(0)
     testa = f.read(8)
     f.seek(0)
-    versione = int.from_bytes(testa[6:8], "big") if len(testa) == 8 else 0
-    if versione == 2:
-        # provato su cryptsetup reale: libluksde (fino alla 20260902) legge solo LUKS1; su LUKS2 dà
-        # "invalid master key size", che sembrerebbe una passphrase errata ma non lo è
-        raise ErrorePreparazione(
-            "LUKS2: la libreria libluksde legge solo LUKS1 (provato con cryptsetup reale, anche con PBKDF2): "
-            "un volume LUKS2 non si può decifrare con questo script. Aprirlo in sola lettura in un Linux isolato "
-            "(`cryptsetup open --readonly`, vedi la skill analisi-forense, modello apri-luks-modello.sh) ed "
-            "estrarre il volume decifrato con `dd` dal mapping")
+    if len(testa) == 8 and testa[:6] == b"LUKS\xba\xbe" and testa[6:8] == b"\x00\x02":
+        return apri_luks2(f, segreto, args)
+    pyluksde = _importa("pyluksde", "libluksde-python")
+    v = pyluksde.volume()
     try:
         v.set_password(segreto.valore())
         v.open_file_object(f)
@@ -302,6 +306,288 @@ def apri_luks(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict
     except Exception as e:
         v.close()
         raise _errore_libreria("LUKS", e, segreto, True) from None
+
+
+# --------------------------------------------------------------------------- LUKS2 in Python
+
+LUKS2_TESTA = 4096              # i primi 4 KiB sono l'intestazione binaria, poi l'area JSON
+LUKS2_MAX_AREA = 4 << 20        # sanità: un'area JSON più grande è un'intestazione corrotta
+_HASH_LUKS = {"sha1", "sha256", "sha384", "sha512", "sha224"}
+
+
+def _num(valore, nome: str) -> int:
+    """I numeri del JSON LUKS2 sono stringhe decimali (offset, size) o interi (key_size, iterations)."""
+    try:
+        n = int(valore)
+    except (TypeError, ValueError):
+        raise ErrorePreparazione(f"LUKS2: il campo {nome} dell'intestazione non è un numero") from None
+    if n < 0:
+        raise ErrorePreparazione(f"LUKS2: il campo {nome} dell'intestazione è negativo")
+    return n
+
+
+def _b64(valore, nome: str) -> bytes:
+    try:
+        return base64.b64decode(valore, validate=True)
+    except (TypeError, ValueError, binascii.Error):
+        raise ErrorePreparazione(f"LUKS2: il campo {nome} dell'intestazione non è base64 valido") from None
+
+
+def _hash_luks(nome, campo: str) -> str:
+    if nome not in _HASH_LUKS:
+        raise ErrorePreparazione(f"LUKS2: hash {nome!r} ({campo}) non supportato (ammessi: {', '.join(sorted(_HASH_LUKS))})")
+    return nome
+
+
+def _dict(valore, nome: str) -> dict:
+    if not isinstance(valore, dict):
+        raise ErrorePreparazione(f"LUKS2: l'intestazione non ha la sezione {nome} (JSON incompleto o corrotto)")
+    return valore
+
+
+def leggi_intestazione_luks2(f: Finestra) -> dict:
+    """Il JSON dell'area di metadati LUKS2 (copia primaria)."""
+    f.seek(0)
+    testa = f.read(LUKS2_TESTA)
+    if len(testa) < LUKS2_TESTA or testa[:6] != b"LUKS\xba\xbe" or testa[6:8] != b"\x00\x02":
+        raise ErrorePreparazione("LUKS2: intestazione assente o troncata")
+    dimensione = struct.unpack(">Q", testa[8:16])[0]
+    if not LUKS2_TESTA < dimensione <= LUKS2_MAX_AREA:
+        raise ErrorePreparazione(f"LUKS2: dimensione dell'intestazione non valida ({dimensione} byte): intestazione corrotta")
+    area = f.read(dimensione - LUKS2_TESTA)
+    if len(area) < dimensione - LUKS2_TESTA:
+        raise ErrorePreparazione("LUKS2: area JSON troncata (immagine incompleta)")
+    try:
+        meta = json.loads(area.split(b"\x00", 1)[0].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ErrorePreparazione("LUKS2: l'area JSON dell'intestazione è corrotta (non è JSON valido)") from None
+    return _dict(meta, "JSON")
+
+
+class CifrarioLuks:
+    """Decifra settori con un cifrario dm-crypt: aes-xts-plain64, aes-cbc-essiv:sha256, aes-cbc-plain64.
+    Il numero di settore dell'IV è sempre in unità da 512 byte (come dm-crypt), anche con settori da 4096."""
+
+    def __init__(self, specifica, chiave: bytes):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        self._Cipher, self._algo, self._modes = Cipher, algorithms, modes
+        if not isinstance(specifica, str):
+            raise ErrorePreparazione("LUKS2: cifrario mancante nell'intestazione")
+        self.specifica = specifica
+        parti = specifica.split("-", 2)
+        if len(parti) != 3 or parti[0] != "aes":
+            raise ErrorePreparazione(
+                f"LUKS2: cifrario {specifica!r} non supportato (ammessi: aes-xts-plain64, aes-cbc-essiv:sha256, "
+                f"aes-cbc-plain64): aprire il volume con `cryptsetup open --readonly` in un Linux isolato")
+        _, self.modo, iv = parti
+        self.chiave = chiave
+        self.essiv = None
+        if (self.modo, iv) == ("xts", "plain64"):
+            if len(chiave) not in (32, 64):
+                raise ErrorePreparazione(f"LUKS2: chiave di {len(chiave)} byte non valida per {specifica}")
+        elif (self.modo, iv) in (("cbc", "plain64"), ("cbc", "essiv:sha256")):
+            if len(chiave) not in (16, 24, 32):
+                raise ErrorePreparazione(f"LUKS2: chiave di {len(chiave)} byte non valida per {specifica}")
+            if iv != "plain64":
+                self.essiv = hashlib.sha256(chiave).digest()
+        else:
+            raise ErrorePreparazione(
+                f"LUKS2: cifrario {specifica!r} non supportato (ammessi: aes-xts-plain64, aes-cbc-essiv:sha256, "
+                f"aes-cbc-plain64): aprire il volume con `cryptsetup open --readonly` in un Linux isolato")
+
+    def decifra(self, dati: bytes, settore0: int, dim_settore: int) -> bytes:
+        passo = dim_settore // 512
+        n = len(dati) // dim_settore
+        numeri = [struct.pack("<Q", settore0 + i * passo) + bytes(8) for i in range(n)]
+        ivs = numeri
+        if self.essiv:       # IV = AES(sha256(chiave), numero di settore): una sola chiamata ECB per tutto il blocco
+            e = self._Cipher(self._algo.AES(self.essiv), self._modes.ECB()).encryptor()
+            cifrati = e.update(b"".join(numeri))
+            ivs = [cifrati[i * 16:(i + 1) * 16] for i in range(n)]
+        uscita = []
+        for i in range(n):
+            modo = self._modes.XTS(ivs[i]) if self.modo == "xts" else self._modes.CBC(ivs[i])
+            d = self._Cipher(self._algo.AES(self.chiave), modo).decryptor()
+            uscita.append(d.update(dati[i * dim_settore:(i + 1) * dim_settore]) + d.finalize())
+        return b"".join(uscita)
+
+
+def _af_diffondi(blocco: bytes, hash_: str) -> bytes:
+    h = hashlib.new(hash_)
+    n = h.digest_size
+    uscita = []
+    for i in range(0, len(blocco), n):
+        pezzo = blocco[i:i + n]
+        uscita.append(hashlib.new(hash_, struct.pack(">I", i // n) + pezzo).digest()[:len(pezzo)])
+    return b"".join(uscita)
+
+
+def af_unisci(dati: bytes, lung: int, strisce: int, hash_: str) -> bytes:
+    """Splitter anti-forense di LUKS (AF_merge): dalle `strisce` strisce di `lung` byte ricostruisce il master key."""
+    if strisce < 1 or len(dati) < lung * strisce:
+        raise ErrorePreparazione("LUKS2: area del keyslot più piccola di quella dichiarata dalle strisce (intestazione corrotta)")
+    d = bytes(lung)
+    for i in range(strisce - 1):
+        x = int.from_bytes(d, "big") ^ int.from_bytes(dati[i * lung:(i + 1) * lung], "big")
+        d = _af_diffondi(x.to_bytes(lung, "big"), hash_)
+    x = int.from_bytes(d, "big") ^ int.from_bytes(dati[(strisce - 1) * lung:strisce * lung], "big")
+    return x.to_bytes(lung, "big")
+
+
+def _deriva_chiave(kdf: dict, passphrase: bytes, lung: int) -> tuple[bytes, str]:
+    tipo = kdf.get("type")
+    sale = _b64(kdf.get("salt"), "kdf.salt")
+    if tipo == "pbkdf2":
+        giri = _num(kdf.get("iterations"), "kdf.iterations")
+        if giri < 1:
+            raise ErrorePreparazione("LUKS2: kdf.iterations non valido")
+        return hashlib.pbkdf2_hmac(_hash_luks(kdf.get("hash"), "kdf.hash"), passphrase, sale, giri, lung), "pbkdf2"
+    if tipo in ("argon2id", "argon2i"):
+        t, m, c = (_num(kdf.get(k), f"kdf.{k}") for k in ("time", "memory", "cpus"))
+        if t < 1 or m < 8 or c < 1:
+            raise ErrorePreparazione("LUKS2: parametri Argon2 non validi")
+        try:
+            from argon2.low_level import Type, hash_secret_raw
+        except ImportError as e:
+            raise ErrorePreparazione("la libreria Python argon2-cffi non è disponibile: lanciare lo script con `uv run`, "
+                                     "che la installa (dipendenze PEP 723)") from e
+        try:
+            chiave = hash_secret_raw(passphrase, sale, t, m, c, lung, Type.ID if tipo == "argon2id" else Type.I)
+        except Exception as e:
+            raise ErrorePreparazione(f"LUKS2: Argon2 non è riuscito (memoria richiesta {m // 1024} MiB, "
+                                     f"{type(e).__name__}): memoria insufficiente o parametri non validi") from None
+        return chiave, tipo
+    raise ErrorePreparazione(f"LUKS2: KDF {tipo!r} non supportato (ammessi: argon2id, argon2i, pbkdf2)")
+
+
+def _digest_ok(digest: dict, chiave_master: bytes) -> bool:
+    if digest.get("type") != "pbkdf2":
+        raise ErrorePreparazione(f"LUKS2: tipo di digest {digest.get('type')!r} non supportato (ammesso: pbkdf2)")
+    atteso = _b64(digest.get("digest"), "digest.digest")
+    sale = _b64(digest.get("salt"), "digest.salt")
+    if not atteso:
+        return False
+    giri = _num(digest.get("iterations"), "digest.iterations")
+    calcolato = hashlib.pbkdf2_hmac(_hash_luks(digest.get("hash"), "digest.hash"), chiave_master, sale, max(giri, 1), len(atteso))
+    return hmac.compare_digest(calcolato, atteso)
+
+
+class LettoreLuks2:
+    """Legge in flusso il segmento cifrato di un volume LUKS2, già decifrato (stessa interfaccia di pyluksde.volume)."""
+
+    def __init__(self, f: Finestra, cifrario: CifrarioLuks, offset: int, dimensione: int, dim_settore: int, iv_tweak: int):
+        self._f, self._c = f, cifrario
+        self._offset, self.dimensione, self._ds, self._tweak = offset, dimensione, dim_settore, iv_tweak
+        self._pos = 0
+        self._resto = b""
+
+    def get_size(self) -> int:
+        return self.dimensione
+
+    def read_buffer(self, n: int) -> bytes:
+        n = min(n, self.dimensione - self._pos + len(self._resto))
+        while len(self._resto) < n:
+            blocco_n = max(((n - len(self._resto)) // self._ds) * self._ds, self._ds)
+            blocco_n = min(blocco_n, self.dimensione - self._pos)
+            if blocco_n <= 0:
+                break
+            self._f.seek(self._offset + self._pos)
+            cifrato = self._f.read(blocco_n)
+            if len(cifrato) < blocco_n:
+                raise ErrorePreparazione("LUKS2: l'immagine finisce prima della fine dei dati dichiarata (troncata?)")
+            self._resto += self._c.decifra(cifrato, self._tweak + self._pos // 512, self._ds)
+            self._pos += blocco_n
+        dati, self._resto = self._resto[:n], self._resto[n:]
+        return dati
+
+    def close(self) -> None:
+        pass
+
+
+def apri_luks2(f: Finestra, segreto: Segreto, args) -> tuple[Lettore, dict]:
+    try:
+        import cryptography  # noqa: F401
+    except ImportError as e:
+        raise ErrorePreparazione("la libreria Python cryptography non è disponibile: lanciare lo script con `uv run`, "
+                                 "che la installa (dipendenze PEP 723)") from e
+    meta = leggi_intestazione_luks2(f)
+    config = meta.get("config") if isinstance(meta.get("config"), dict) else {}
+    obbligatori = (config.get("requirements") or {}).get("mandatory") if isinstance(config.get("requirements"), dict) else None
+    if obbligatori:
+        raise ErrorePreparazione(f"LUKS2: il volume richiede funzioni non supportate ({', '.join(map(str, obbligatori))}): "
+                                 f"ricifratura in corso? aprirlo con cryptsetup in un Linux isolato")
+    keyslots, digests, segmenti = (_dict(meta.get(k), k) for k in ("keyslots", "digests", "segments"))
+    crypt = [(k, s) for k, s in segmenti.items() if isinstance(s, dict) and s.get("type") == "crypt"]
+    if len(crypt) != 1 or len(segmenti) != 1:
+        raise ErrorePreparazione(f"LUKS2: segmenti non supportati (trovati {len(segmenti)}, di cui {len(crypt)} cifrati): "
+                                 f"si legge solo un volume con un unico segmento 'crypt' (niente integrità né ricifratura)")
+    id_seg, seg = crypt[0]
+    if seg.get("integrity"):
+        raise ErrorePreparazione("LUKS2: volume con integrità (dm-integrity) non supportato")
+    dim_settore = _num(seg.get("sector_size", 512), "segments.sector_size")
+    if dim_settore not in (512, 1024, 2048, 4096):
+        raise ErrorePreparazione(f"LUKS2: sector_size {dim_settore} non valido")
+    offset = _num(seg.get("offset"), "segments.offset")
+    iv_tweak = _num(seg.get("iv_tweak", 0), "segments.iv_tweak")
+    specifica_seg = seg.get("encryption")
+    CifrarioLuks(specifica_seg, bytes(64 if "xts" in str(specifica_seg) else 32))   # cifrario ammesso? prima del KDF, che è lento
+    if offset > f.lunghezza:
+        raise ErrorePreparazione("LUKS2: l'inizio dei dati è oltre la fine dell'immagine (troncata?)")
+    disponibile = f.lunghezza - offset
+    if seg.get("size") == "dynamic":
+        dimensione = disponibile
+    else:
+        dimensione = _num(seg.get("size"), "segments.size")
+        if dimensione > disponibile:
+            raise ErrorePreparazione(f"LUKS2: i dati dichiarati ({dimensione} byte) superano l'immagine "
+                                     f"({disponibile} byte dopo l'inizio dei dati): immagine troncata")
+    dimensione -= dimensione % dim_settore
+    passphrase = segreto.valore().encode("utf-8")
+    provati: list[str] = []
+    master = None
+    usato: dict = {}
+    for id_slot in sorted(keyslots, key=lambda k: (not k.isdigit(), int(k) if k.isdigit() else 0, k)):
+        slot = keyslots[id_slot]
+        if not isinstance(slot, dict) or slot.get("type") != "luks2":
+            continue
+        digest_slot = [d for d in digests.values() if isinstance(d, dict) and id_slot in [str(x) for x in d.get("keyslots") or []]
+                       and id_seg in [str(x) for x in d.get("segments") or []]]
+        if not digest_slot:
+            continue
+        lung = _num(slot.get("key_size"), "keyslots.key_size")
+        af, area = _dict(slot.get("af"), "keyslots.af"), _dict(slot.get("area"), "keyslots.area")
+        if af.get("type") != "luks1":
+            raise ErrorePreparazione(f"LUKS2: splitter anti-forense {af.get('type')!r} non supportato")
+        strisce = _num(af.get("stripes"), "af.stripes")
+        hash_af = _hash_luks(af.get("hash"), "af.hash")
+        lung_area = _num(area.get("size"), "area.size")
+        if area.get("type") != "raw" or lung_area % 512 or lung_area < lung * strisce or lung < 1:
+            raise ErrorePreparazione(f"LUKS2: area del keyslot {id_slot} non valida o non supportata")
+        off_area = _num(area.get("offset"), "area.offset")
+        cifrario_area = area.get("encryption")
+        chiave_area, kdf_usato = _deriva_chiave(_dict(slot.get("kdf"), "keyslots.kdf"), passphrase, _num(area.get("key_size"), "area.key_size"))
+        f.seek(off_area)
+        cifrata = f.read(lung_area)
+        if len(cifrata) < lung_area:
+            raise ErrorePreparazione(f"LUKS2: l'area del keyslot {id_slot} è oltre la fine dell'immagine (troncata?)")
+        dati = CifrarioLuks(cifrario_area, chiave_area).decifra(cifrata, 0, 512)
+        candidato = af_unisci(dati, lung, strisce, hash_af)
+        provati.append(id_slot)
+        if any(_digest_ok(d, candidato) for d in digest_slot):
+            master = candidato
+            usato = {"keyslot": int(id_slot) if id_slot.isdigit() else id_slot, "kdf": kdf_usato, "cifrario_keyslot": cifrario_area}
+            if kdf_usato != "pbkdf2":
+                usato["argon2_memoria_mib"] = _num(slot["kdf"].get("memory"), "kdf.memory") // 1024
+            break
+    if master is None:
+        if provati:
+            raise ErrorePreparazione(f"LUKS2: passphrase errata (provati i keyslot {', '.join(provati)}, nessuno verificato dal digest)")
+        raise ErrorePreparazione("LUKS2: nessun keyslot utilizzabile per il segmento dati (keyslot assenti o di tipo non supportato)")
+    lettore = LettoreLuks2(f, CifrarioLuks(specifica_seg, master), offset, dimensione, dim_settore, iv_tweak)
+    del master
+    extra = {"luks2": usato | {"cifrario_dati": specifica_seg, "sector_size": dim_settore, "iv_tweak": iv_tweak,
+                                "offset_dati_byte": offset}}
+    return Lettore(lettore, dimensione, lettore.close), extra
 
 
 def apri_lvm2(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict]:
@@ -439,6 +725,8 @@ def prepara(args) -> dict:
                     lettore.chiudi()
                 strumento = {"qcow2": "libqcow (pyqcow)", "bitlocker": "libbde (pybde)", "luks": "libluksde (pyluksde)",
                              "lvm2": "libvslvm (pyvslvm)"}[formato]
+                if "luks2" in extra:
+                    strumento = "LUKS2 in Python (argon2-cffi, cryptography)"
             if uscita.exists():      # corsa con un altro processo: non sovrascrivere
                 raise ErrorePreparazione(f"{uscita} è comparso nel frattempo: non si sovrascrive")
             os.rename(parte, uscita)

@@ -60,7 +60,7 @@ Hash, registro, scheda reperto (identificativo, origine, formato, dimensione, ha
 
 | Evidenza | Primo comando | Scheda |
 |---|---|---|
-| Disco raw, E01, VMDK, VHD | `img_stat`, `mmls` | [references/windows.md](references/windows.md) o [references/linux.md](references/linux.md) |
+| Disco raw, E01, VMDK, VHD (comandi TSK: [references/sleuthkit.md](references/sleuthkit.md)) | `img_stat`, `mmls` | [references/windows.md](references/windows.md) o [references/linux.md](references/linux.md) |
 | QCOW2, VDI, LUKS, LVM, BitLocker, XFS, Btrfs | tabella dei formati | [references/strumenti.md](references/strumenti.md) |
 | Memoria RAM | `vol -f FILE windows.info` / `banners.Banners` | [references/memoria.md](references/memoria.md) |
 | Cattura di rete | `capinfos` | [references/rete-telefono-uac.md](references/rete-telefono-uac.md) |
@@ -155,6 +155,7 @@ Elenco completo con i comandi in [references/strumenti.md](references/strumenti.
 ## Schede
 
 - [references/strumenti.md](references/strumenti.md) — strumenti da installare, come si usano, che cosa non sanno fare, formati di disco, uso degli script.
+- [references/sleuthkit.md](references/sleuthkit.md) — **tutti i comandi di The Sleuth Kit** (33), che cosa fa ciascuno, opzioni e ricette: consultalo quando una domanda richiede un comando che il plugin non usa da solo (`ils` per i cancellati su ext4, `ifind`/`ffind`/`blkcalc` per sapere a chi appartiene un blocco, `jls`/`jcat` per il journal ext, `usnjls`, `hfind` con NSRL, APFS con `pstat`).
 - [references/windows.md](references/windows.md) — disco Windows: sequenza, artefatti, eventi, copie shadow, tracce cancellate, scheda fissa.
 - [references/linux.md](references/linux.md) — disco Linux: sequenza, log, persistenza, disco cifrato, cancellati su ext4, scheda fissa.
 - [references/memoria.md](references/memoria.md) — RAM Windows e Linux: plugin, simboli, file ostili senza toccare la postazione, stringhe.

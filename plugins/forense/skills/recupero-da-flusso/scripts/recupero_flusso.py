@@ -46,17 +46,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import attribuzione           # noqa: E402
 import casodb                 # noqa: E402
 import immagine               # noqa: E402
 import parser_comune          # noqa: E402
 import flusso as fc           # noqa: E402
 from casodb import Campo      # noqa: E402
 
-VERSIONE = "1.0"
+VERSIONE = "1.1"
 UTC = " Date/Time - UTC (yyyy-mm-dd)"
 
 _BLOCCO = 1 << 20
 _FINESTRA_CERCA = 1 << 20            # finestra di ricerca degli header a ogni passo (tiene lineare lo scorrimento)
+_GRUPPO_ATTRIBUZIONE = 5000          # riscontri accumulati prima di attribuirli (un solo giro di strumenti per gruppo)
 _MIN_FILE = 32                       # sotto questa soglia un "ritrovamento" è rumore
 _MAX_DEFAULT = 2 << 30
 
@@ -577,7 +579,22 @@ def scorri(stream, da: int = 0, massimo_globale: int = _MAX_DEFAULT, ferma=None,
 # ============================================================ tipi di artefatto e scrittura
 
 
+def _campi_attribuzione() -> list:
+    """Campi nostri, fuori dall'impronta: a chi appartiene il blocco dove è stato trovato il file (lib/attribuzione.py)."""
+    d = "campo nostro: attribuzione del riscontro (blkcalc/blkstat/ifind/ffind o mappa di fiwalk)"
+    return [Campo("Blocco Volume", "intero", in_impronta=False, descrizione=d),
+            Campo("Stato Blocco", "testo", in_impronta=False, descrizione=d),
+            Campo("Attribuzione", "testo", in_impronta=False, descrizione=d),
+            Campo("Inode Proprietario", "intero", in_impronta=False, descrizione=d),
+            Campo("File Proprietario", "testo", in_impronta=False, descrizione=d),
+            Campo("Metodo Attribuzione", "testo", in_impronta=False, descrizione=d)]
+
+
 def _campi(tipo: str) -> list:
+    return _campi_base(tipo) + _campi_attribuzione()
+
+
+def _campi_base(tipo: str) -> list:
     base = [Campo("MD5 Hash", "testo", ruolo="hash"),
             Campo("SHA1 Hash", "testo", ruolo="hash"),
             Campo("SHA-256 Hash", "testo", ruolo="hash", descrizione="campo nostro")]
@@ -616,7 +633,7 @@ def _tipo(caso, tipi, nome):
     return tipi[nome]
 
 
-def _scrivi(es, caso, tipi, r: Ritrovamento, sorgente_id: int, etichetta_sorgente: str):
+def _scrivi(es, caso, tipi, r: Ritrovamento, sorgente_id: int, etichetta_sorgente: str, esito=None):
     t = _tipo(caso, tipi, r.tipo)
     campi = t.campi
     nome_file = f"{etichetta_sorgente}_{r.offset}.{r.estensione}"
@@ -635,6 +652,8 @@ def _scrivi(es, caso, tipi, r: Ritrovamento, sorgente_id: int, etichetta_sorgent
         valori["Original Width"] = r.larghezza
     if "Original Height" in campi and r.altezza:
         valori["Original Height"] = r.altezza
+    if esito is not None:
+        valori.update(esito.valori())
     es.hit(t, valori, sorgente_id, posizione="offset_file", scostamento=r.offset, meccanismo="carving")
 
 
@@ -689,6 +708,11 @@ def _aggiungi(ap):
     ap.add_argument("--senza-pagefile", action="store_true", help="salta pagefile.sys e swapfile.sys")
     ap.add_argument("--senza-hiberfil", action="store_true", help="salta hiberfil.sys")
     ap.add_argument("--senza-slack", action="store_true", help="salta lo slack dei file")
+    ap.add_argument("--attribuzione", choices=("auto", "strumenti", "mappa", "no"), default="auto",
+                    help="a chi appartiene il blocco di ogni riscontro (non allocato e slack): auto = ifind/ffind per pochi "
+                         "blocchi, una mappa di fiwalk per molti; strumenti | mappa forzano il metodo; no = nessuna")
+    ap.add_argument("--max-attribuzioni", type=int, default=attribuzione.MASSIMO_PREDEFINITO,
+                    help="al più questi blocchi distinti attribuiti per sorgente e per lancio (predefinito %(default)s)")
 
 
 def main(argv=None) -> int:
@@ -739,6 +763,10 @@ def main(argv=None) -> int:
     codice = 0
     tipi: dict = {}
     rimasti = 0
+    immagine_path = caso.percorso_immagine()
+    settore = part["settore_inizio"]
+    totali_attr = {"richieste": 0, "attribuiti": 0, "con_proprietario": 0, "saltati": 0}
+    avvisati: set[str] = set()
     scadenza = time.monotonic() + args.minuti * 60 if args.minuti else None
     massimo_globale = min(args.dimensione_max, _MAX_DEFAULT) if args.dimensione_max else _MAX_DEFAULT
 
@@ -765,10 +793,36 @@ def main(argv=None) -> int:
                         return True
                     return False
 
+                attribuire = args.attribuzione != "no" and s["chiave"] in attribuzione.FLUSSI
+                in_attesa: list[Ritrovamento] = []
+
+                def scarica(s=s, attribuire=attribuire, in_attesa=in_attesa):
+                    """Scrive i riscontri accumulati, attribuiti al blocco e al file proprietario (un'interrogazione per gruppo)."""
+                    esiti = [None] * len(in_attesa)
+                    if attribuire and in_attesa:
+                        esiti, rep = attribuzione.attribuisci(immagine_path, settore, [(s["chiave"], r.offset) for r in in_attesa],
+                                                              modo=args.attribuzione, massimo=max(0, args.max_attribuzioni))
+                        totali_attr["richieste"] += rep.richieste
+                        totali_attr["attribuiti"] += rep.attribuiti
+                        totali_attr["con_proprietario"] += rep.con_proprietario
+                        totali_attr["saltati"] += rep.saltati
+                        for a in rep.avvisi:
+                            if a not in avvisati:
+                                avvisati.add(a)
+                                es.avviso(f"attribuzione ({s['chiave']}): {a}", sorgente_id=s["sorgente_id"])
+                    for r, e in zip(in_attesa, esiti):
+                        _scrivi(es, caso, tipi, r, s["sorgente_id"], s["etichetta"], e)
+                    in_attesa.clear()
+
                 try:
                     with s["apri"]() as stream:
                         for r in scorri(stream, da=da, massimo_globale=massimo_globale, ferma=ferma, prog=prog):
-                            _scrivi(es, caso, tipi, r, s["sorgente_id"], s["etichetta"])
+                            if attribuire:
+                                in_attesa.append(r)
+                                if len(in_attesa) >= _GRUPPO_ATTRIBUZIONE:
+                                    scarica()
+                            else:
+                                _scrivi(es, caso, tipi, r, s["sorgente_id"], s["etichetta"])
                             if es.n_hit % 500 == 0:
                                 es.scrivi()
                             if time.monotonic() - ultimo > 30:
@@ -777,6 +831,7 @@ def main(argv=None) -> int:
                 except casodb.ErroreCaso:
                     raise
                 except Exception as e:
+                    scarica()                            # i riscontri già trovati si scrivono comunque
                     es.errore(f"sorgente di carving non leggibile ({s['chiave']})", sorgente_id=s["sorgente_id"],
                               dove=s["chiave"], eccezione=e)
                     completati.add(s["chiave"])          # errore fatale sulla sorgente: non la si ritenta all'infinito
@@ -785,6 +840,7 @@ def main(argv=None) -> int:
                     fatti_path.write_text("\n".join(sorted(completati)) + "\n")
                     es.scrivi()
                     continue
+                scarica()
                 es.scrivi()
                 if interrotta["v"]:
                     rimasti += 1
@@ -804,7 +860,7 @@ def main(argv=None) -> int:
         print(f"errore fatale: {type(e).__name__}: {e}", file=sys.stderr)
         codice = 1
     riep = es.riepilogo() | {"partizione": sigla, "sorgenti": len(sorgenti), "rimasti": rimasti,
-                             "completo": rimasti == 0}
+                             "completo": rimasti == 0, "attribuzione": totali_attr}
     print(json.dumps(riep, ensure_ascii=False))
     caso.chiudi()
     return codice

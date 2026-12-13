@@ -1,7 +1,7 @@
 ---
 name: elabora-disco-windows
 description: Elabora in blocco l'immagine di un disco Windows (E01, raw, VMDK) e costruisce il database del caso, come fa lo strumento di riferimento ma con strumenti liberi - partizioni e copie shadow, elenco completo del file system con date e file cancellati, estrazione controllata dei soli file di sistema, parser degli artefatti, timeline unificata, ricerca, collaudo contro un caso dello strumento di riferimento. Usala quando l'utente chiede di elaborare, indicizzare o "processare" un disco Windows, di preparare la base di un caso, di fare la timeline di un'immagine, di cercare una parola, un URL, un programma o una finestra oraria in un caso già elaborato, di calcolare gli hash dei file di un'immagine, o di confrontare i risultati con lo strumento di riferimento. Non è il metodo d'indagine (catena di custodia, quesiti, relazione) - per quello c'è /forense:analisi-forense, che la richiama.
-compatibility: Richiede The Sleuth Kit (mmls, fsstat, fls, icat, img_stat, img_cat; con libewf per le immagini E01), uv e SQLite con FTS5. macOS o Linux. Nessun altro programma; le dipendenze Python si installano da sole con uv (serve la rete al primo lancio di ogni parser).
+compatibility: Richiede The Sleuth Kit (mmls, fsstat, fls, icat, img_stat, img_cat; con libewf per le immagini E01), uv e SQLite con FTS5. macOS o Linux. Facoltativi: `hfind` (hash noti), `blkcalc`/`blkstat`/`ifind`/`ffind` (attribuzione del carving). Nessun altro programma; le dipendenze Python si installano da sole con uv (serve la rete al primo lancio di ogni parser).
 ---
 
 # Elabora un disco Windows
@@ -44,7 +44,7 @@ uv run S/crea-caso.py --caso CASO --immagine DECIFRATO.raw      # poi elabora.py
 - L'immagine è letta in sola lettura; l'uscita non deve esistere (non si sovrascrive nulla), è scritta in `USCITA.part` e rinominata alla fine. Su stdout esce un JSON con lo SHA-256 della sorgente e del raw, le dimensioni, l'offset usato e gli avvisi: copiarlo nel registro delle attività. L'uscita va **fuori** dalla cartella delle evidenze.
 - Un volume decifrato è un file system nudo, senza tabella delle partizioni: `crea-caso` lo sceglie da solo come principale. Il raw intermedio non si può evitare: i comandi di Sleuth Kit vogliono un file, non un oggetto Python.
 - Senza la chiave, il volume resta cifrato e non analizzabile. Se la libreria non si installa su quel sistema (ruote precompilate per macOS arm64/x86-64, Linux e Windows; altrimenti serve un compilatore), si ripiega sulla procedura manuale (`dislocker`, `bdeinfo`...), dichiarandola.
-- Lo stesso riconoscimento e lo stesso script valgono per QCOW2, LUKS1 e LVM2 (vedi la skill `elabora-disco-linux`; i LUKS2 non li legge la libreria); VDI ripiega su `qemu-img`.
+- Lo stesso riconoscimento e lo stesso script valgono per QCOW2, LUKS1, LUKS2 e LVM2 (vedi la skill `elabora-disco-linux`; LUKS2 è decifrato da un lettore Python con `argon2-cffi` e `cryptography`); VDI ripiega su `qemu-img`.
 
 ## Le fasi
 
@@ -63,11 +63,48 @@ Fuori dalla sequenza, a richiesta:
 | Script | A che serve |
 |---|---|
 | `hash-file.py` | MD5, SHA-1, SHA-256, tipo dalla firma ed entropia **in flusso** per un insieme scelto: `--cartelle-utente`, `--modello "Users/*/Downloads/**"`, `--estensione exe`, `--con-hit`, `--tutto`. Non c'è un predefinito perché costa: `--conta` dice prima quanti file e byte sono |
+| `hash-noti.py` | marca i file del caso con **hash noti**: `--base FILE` (NSRL testuale `NSRLFile.txt`, NSRL RDS v3 in SQLite, elenco `md5sum`/`sha1sum`/`sha256sum`), `--tipo nsrl-md5\|nsrl-sha1\|nsrl-rds3\|md5sum\|sha1sum\|sha256sum` (predefinito: dal contenuto), `--elenco noti-buoni\|noti-cattivi`, `--nome`, `--motore auto\|hfind\|python`, `--conta`. Aggiunge alla sorgente l'etichetta `noto: NSRL` o `noto cattivo: NOME`. Vedi "Hash noti" sotto |
 | `timeline.py` | esporta la timeline in CSV o TSV per finestra (`--da`, `--a`, UTC) e per tipo (`--tipo "Prefetch%"`); `--con-file-system` aggiunge le date dei file; `--senza-duplicati`, `--sorgente "Users/mario/%"`, `--utente mario`, `--ambiente vivo\|cancellato\|vss\|vss2\|carving` |
 | `cerca.py` | interrogazioni pronte: `stato`, `parola`, `frase`, `prefisso`, `numero`, `host`, `parametro`, `percorso`, `url`, `finestra`, `sorgente`, `programma`, `hit`, `sql` |
 | `collauda.py` | confronto con un caso dello strumento di riferimento (`Case.mfdb`) della stessa evidenza: **tabella completa per tipo** (nostri vivo / copie shadow / recuperati, lo strumento di riferimento parsing / carving, abbinati con chiave automatica, nota) e, con `--tipo`, valori campo per campo; `--senza-abbinamento` e `--senza-tabella` la accorciano |
 
 Opzioni utili di `elabora.py`: `--elenca` (che cosa farebbe), `--solo FASE`, `--salta FASE` (per esempio `--salta copie-shadow`), `--parser NOME`, `--copia-shadow N`, `--rifai NOME|parser|copie-shadow|deduplica|indice|tutto`, `--partizione P2`, `--bodyfile FILE`, `--minuti-copie N`, `--minuti-flusso N`, `--flusso-opzione OPZIONE` (per allargare o restringere l'ambito dei parser in flusso, ripetibile), `--max-passate-flusso N`, `--json`.
+
+## Hash noti (NSRL e elenchi propri)
+
+Dopo aver calcolato gli hash (`hash-file.py`, o `crea-caso --calcola-hash`), `hash-noti.py` li confronta con una base e scrive
+un'**etichetta** sulle sorgenti: `noto: NOME` per i **noti-buoni** (software conosciuto, da scartare: l'NSRL) e
+`noto cattivo: NOME` per i **noti-cattivi** (malware, file illeciti, IOC). Il contenuto dei file non si rilegge: si usano gli
+hash già nel database. Rilanciato con lo stesso nome sostituisce le proprie etichette (autore `hash-noti`).
+
+```sh
+S=${CLAUDE_SKILL_DIR}/scripts
+uv run $S/hash-noti.py --caso CASO --base NSRLFile.txt                                   # NSRL testuale, noti-buoni
+uv run $S/hash-noti.py --caso CASO --base RDS_modern.db --tipo nsrl-rds3                 # NSRL RDS v3 (SQLite, tabella FILE)
+uv run $S/hash-noti.py --caso CASO --base ioc.md5 --tipo md5sum --elenco noti-cattivi --nome "elenco IOC"
+```
+
+- **Motore `hfind`** (The Sleuth Kit): per `nsrl-md5`, `nsrl-sha1`, `md5sum`; crea l'indice accanto alla base (`hfind -i TIPO BASE`;
+  se la cartella non è scrivibile, su un collegamento in `CASO/log/noti/`) e cerca gli hash del caso in un colpo.
+- **Motore `python`** (dichiarato nel riepilogo, `motore`): libreria standard, legge la base una volta e tiene in memoria solo gli
+  hash del caso. Serve dove `hfind` non arriva: **NSRL RDS v3 (SQLite, non più testo: `hfind` non lo legge)**, `sha1sum`,
+  `sha256sum`, e come ripiego (con un avviso) se `hfind` fallisce. `--motore auto` sceglie da solo.
+- La base **non si scarica** (la NSRL completa è di molti GB): la fornisce l'utente. Un elenco vuoto o di formato ignoto è un errore chiaro.
+- Per un RDS v3 si cercano SHA-256, SHA-1 e MD5 (le colonne che ci sono); l'NSRL testuale ha SHA-1 e MD5.
+
+Filtrare i noti: `cerca.py ... --senza-noti` (sui sottocomandi `parola`, `frase`, `prefisso`, `numero`, `host`, `parametro`,
+`finestra` e `sorgente`) toglie ciò che viene da file marcati `noto: ...`; i `noto cattivo: ...` restano. Per le altre interrogazioni (timeline, `sql`):
+
+```sql
+-- i file del caso che NON sono noti-buoni
+SELECT s.* FROM sorgente s WHERE s.tipo = 'file' AND s.sha256 IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM etichetta e WHERE e.sorgente_id = s.sorgente_id AND e.etichetta LIKE 'noto: %');
+-- i noti cattivi, con il nome nella base
+SELECT s.percorso, e.etichetta, e.nota FROM etichetta e JOIN sorgente s USING (sorgente_id) WHERE e.etichetta LIKE 'noto cattivo: %';
+-- hit della timeline che non vengono da file noti-buoni
+SELECT * FROM v_timeline t WHERE NOT EXISTS (SELECT 1 FROM posizione p JOIN etichetta e ON e.sorgente_id = p.sorgente_id
+  WHERE p.hit_id = t.hit_id AND p.ordine = 0 AND e.etichetta LIKE 'noto: %');
+```
 
 ## Leggere i risultati
 
@@ -106,6 +143,10 @@ uv run S/collauda.py --caso CASO --riferimento /percorso/Case.mfdb --tipo "Prefe
 ```
 
 Il file dello strumento di riferimento è aperto in sola lettura. Si confrontano gli hit di *parsing* (con i sotto-tipi derivati): quelli che lo strumento di riferimento ricava per carving non sono replicati e la tabella li mostra a parte. Una differenza non dice chi ha ragione: va guardata sull'evidenza.
+
+## Altri comandi di The Sleuth Kit
+
+Il plugin usa da solo `img_stat`, `img_cat`, `mmls`, `fsstat`, `fls`, `icat`, `istat`, `blkls` e `fiwalk`; facoltativi, per l'attribuzione dei riscontri del carving, `blkcalc`, `blkstat`, `ifind`, `ffind` (`/forense:recupero-da-flusso`) e, per gli hash noti, `hfind` (`hash-noti.py`, che senza `hfind` legge la base in Python). Per una domanda che richiede altro (file cancellati senza nome, journal, dischi macOS APFS) c'è l'elenco completo dei 33 comandi, con opzioni, ricette e i comandi da non usare perché scrivono su disco: `${CLAUDE_SKILL_DIR}/../analisi-forense/references/sleuthkit.md`.
 
 ## Limiti dichiarati
 

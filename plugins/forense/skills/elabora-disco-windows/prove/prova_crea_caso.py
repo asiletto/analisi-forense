@@ -243,15 +243,17 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertIsNone(caso.leggi("immagine"))                         # nulla registrato a metà
         caso.chiudi()
 
-    def test_volume_nudo_luks2_indica_cryptsetup(self):
+    def test_volume_nudo_luks2_indica_prepara_immagine(self):
         FakeImmagine.formato_per_settore = {0: "LUKS2"}
         codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
         self.assertNotEqual(codice, 0)
-        self.assertIn("cryptsetup open --readonly", err)
-        self.assertNotIn("prepara-immagine.py --immagine", err)          # lo script non legge LUKS2: niente comando inutile
+        self.assertIn("prepara-immagine.py --immagine", err)             # ora lo script legge anche LUKS2
+        self.assertIn("--file-password FILE_PASSWORD", err)              # mai una password sulla riga di comando
+        self.assertNotIn("--settore", err)
+        self.assertIn("cryptsetup open --readonly", err)                  # resta l'alternativa manuale
         self.assertFalse(self.caso.exists())
 
-    def test_partizione_luks2_avviso_con_cryptsetup(self):
+    def test_partizione_luks2_avviso_con_comando(self):
         FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 2048, 90000, 512, "Linux (0x83)"),
                                          immagine.Partizione("P2", 100000, 1000, 512, "Linux (0x83)")]
         FakeImmagine.fs_per_settore = {2048: {"tipo": "ext4"}, 100000: None}
@@ -261,7 +263,8 @@ class ProvaCreaCaso(unittest.TestCase):
         caso = casodb.apri(self.caso, sola_lettura=True)
         avvisi = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE livello = 'avviso'")]
         caso.chiudi()
-        self.assertTrue(any("P2: volume LUKS2" in a and "cryptsetup open --readonly" in a for a in avvisi), avvisi)
+        self.assertTrue(any("P2: volume LUKS2" in a and "--settore 100000 --n-settori 1000" in a
+                            and "--file-password FILE_PASSWORD" in a for a in avvisi), avvisi)
 
     def test_volume_nudo_luks_si_ferma(self):
         FakeImmagine.formato_per_settore = {0: "LUKS"}

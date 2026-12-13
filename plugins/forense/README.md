@@ -9,11 +9,12 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 | Skill | Quando |
 |---|---|
 | `/forense:elabora-disco-windows` | elaborare un'immagine (Windows **o Linux**: il motore è generico), fare la timeline, cercare in un caso, calcolare hash, collaudare contro lo strumento di riferimento |
-| `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; QCOW2/LUKS1/LVM preparati con `prepara-immagine.py` (LUKS2 con cryptsetup), XFS/Btrfs da convertire prima |
+| `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; QCOW2/LUKS1/LUKS2/LVM preparati con `prepara-immagine.py`, XFS/Btrfs da convertire prima |
 | `/forense:artefatti-windows` | sapere quali artefatti sono coperti, lanciare un parser da solo, aggiungerne uno |
-| `/forense:artefatti-linux` | i 9 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti) |
+| `/forense:artefatti-linux` | i 10 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti, file cancellati su ext3/4 recuperati dal journal) |
 | `/forense:artefatti-browser` | i 4 parser di Chrome ed Edge (cronologia, download, cookie, cache, sessioni, WebCache, password salvate via DPAPI) e quello di Firefox e Tor Browser |
-| `/forense:recupero-da-flusso` | carving per firma da spazio non allocato, file di paging/ibernazione e slack |
+| `/forense:recupero-da-flusso` | carving per firma da spazio non allocato, file di paging/ibernazione e slack, con l'attribuzione di ogni riscontro a blocco e file proprietario |
+| `/forense:artefatti-android` | telefono Android (partizione `/data`, cartella o TAR letto in flusso): SMS/MMS, chiamate, contatti, app, account, Wi-Fi, Bluetooth, dispositivo; Chrome/Edge per Android. Avvio: `elabora-android.py --caso CASO --sorgente ARCHIVIO` |
 | `/forense:archivi` | file dentro gli archivi ZIP, TAR, GZIP (anche annidati), letti in memoria |
 | `/forense:artefatti-memoria` | dump di RAM Windows e Linux x86 con Volatility 3: processi, rete, servizi, malfind, bash, DLL, handle, registro in memoria, file in cache, ambiente, SID, sessioni, moduli del kernel, file aperti, indizi di rootkit |
 | `/forense:analisi-forense` | condurre l'indagine: presa in carico, ordine di lavoro, relazione |
@@ -28,7 +29,7 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 ## Requisiti
 
 The Sleuth Kit (con libewf per gli E01), `uv`, SQLite con FTS5 (quello incluso in Python va bene). macOS o Linux.
-Facoltativi, dichiarati e solo per certe evidenze: Volatility 3 per la RAM (lo installa `uv`, servono i simboli); le librerie libyal per preparare QCOW2, BitLocker, LUKS1 e LVM2 (le installa `uv`); `qemu-img` solo per i dischi VDI; `cryptsetup` in un Linux isolato per i LUKS2. `verifica-ambiente.py` dice che cosa c'è.
+Facoltativi, dichiarati e solo per certe evidenze: Volatility 3 per la RAM (lo installa `uv`, servono i simboli); le librerie libyal per preparare QCOW2, BitLocker, LUKS1 e LVM2 e `argon2-cffi`/`cryptography` per LUKS2 (le installa `uv`); `qemu-img` solo per i dischi VDI; `cryptsetup` in un Linux isolato solo per i LUKS2 con dm-integrity o cifrari non AES; `hfind`, `blkcalc`, `blkstat`, `ifind`, `ffind`, `ils`, `jls`, `jcat` di The Sleuth Kit. `verifica-ambiente.py` dice che cosa c'è.
 
 ```sh
 uv run skills/elabora-disco-windows/scripts/verifica-ambiente.py
@@ -46,6 +47,7 @@ uv run $S/cerca.py --caso ~/casi/prova stato
 uv run $S/cerca.py --caso ~/casi/prova finestra 2024-03-05T09:30 2024-03-05T10:00
 uv run $S/timeline.py --caso ~/casi/prova --da 2024-03-05 --a 2024-03-06 --uscita timeline.csv
 uv run $S/hash-file.py --caso ~/casi/prova --cartelle-utente
+uv run $S/hash-noti.py --caso ~/casi/prova --base NSRLFile.txt   # marca i file noti (NSRL, md5sum…); poi cerca.py --senza-noti
 uv run $S/collauda.py --caso ~/casi/prova --riferimento /percorso/Case.mfdb --tipo "Prefetch Files - Windows 8/10/11"   # tabella completa per tipo; con --tipo, campo per campo
 ```
 
@@ -105,9 +107,10 @@ plugins/forense/
 | Parser (22: Prefetch, registro, eventi, LNK e jump list, attività pianificate, Shellbags, USN, `$LogFile`, SRUM, Amcache, Cestino, setupapi, documenti, media, cifrati...) | fatti; collaudati contro lo strumento di riferimento su un solo caso (un portatile Windows 11), differenze nelle schede di `artefatti-windows`; i tipi non presenti in quel disco sono provati solo con dati sintetici |
 | Copie shadow | aperte come volumi: enumerate e, per i soli file diversi dal vivo, estratte e passate ai parser (hit `recuperato`) |
 | Deduplica, indice di ricerca, timeline | fatti |
-| Disco Linux ext2/3/4 (9 parser Linux) | fatto; provato su un disco Debian 12 |
+| Disco Linux ext2/3/4 (10 parser Linux) | fatto; provato su un disco Debian 12 e su una partizione Kali; recupero dei cancellati ext3/4 verificato su immagini sintetiche (SHA-256 identici) |
+| Telefono Android (5 parser) | fatto; provato su un'acquisizione Android 13 parziale (messaggi, chiamate, contatti, Wi-Fi, Bluetooth, Chrome/Edge); app, account e dispositivo solo su dati sintetici |
 | Browser Chromium, Firefox e Tor Browser, carving, archivi annidati | fatti; Firefox provato su due profili reali (Linux e Tor Browser su Windows) |
-| Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e preparati in raw da `prepara-immagine.py` (librerie libyal; VDI con `qemu-img`; LUKS2 non letto dalla libreria: cryptsetup); provato su immagini di prova pubbliche |
+| Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e preparati in raw da `prepara-immagine.py` (librerie libyal; LUKS2 con un lettore Python, SHA-256 identico a cryptsetup; VDI con `qemu-img`); provato su immagini di prova pubbliche |
 | Dump di RAM (Volatility 3) | fatto: 18 tipi (processi, rete, servizi, malfind, bash, DLL, handle, registro, file, ambiente, SID, sessioni, moduli, file aperti, rootkit); provato su dump Windows 7, Windows 10 (19041, crash dump: stessi processi e connessioni di Volatility diretto) e Linux Debian 12; i Linux ARM sono rifiutati con un errore chiaro |
 | Derivazioni (ricerche dagli URL, identificatori), Android | non fatti |
 
