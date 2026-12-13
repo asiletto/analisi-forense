@@ -8,9 +8,10 @@
 # IndexedDB, sessioni SNSS e Sync Data contengono contenuti di pagine, quindi si leggono IN
 # FLUSSO (flusso-browser, flusso = true): non si copiano su disco.
 #
-# Local State, Preferences, Secure Preferences, Bookmarks (JSON) e le master key DPAPI NON
-# sono di un tipo ammesso da immagine.classifica, quindi non vengono estratti: credenziali-browser
-# e flusso-browser li leggono in flusso dall'immagine. Vedi references/browser.md.
+# Local State, Preferences, Secure Preferences, Bookmarks (JSON), le master key DPAPI (Protect
+# dell'utente e di sistema) e i file SystemKeys NON sono di un tipo ammesso da immagine.classifica,
+# quindi non vengono estratti: credenziali-browser e flusso-browser li leggono in flusso
+# dall'immagine. Vedi references/browser.md.
 
 [[parser]]
 nome = "sqlite-browser"
@@ -47,7 +48,7 @@ tipi = [
 [[parser]]
 nome = "credenziali-browser"
 script = "scripts/credenziali_browser.py"
-descrizione = "Password salvate in Chrome/Edge (Login Data, Login Data For Account) con decifratura della catena DPAPI quando il segreto dell'utente è disponibile; v20/App-Bound dichiarata non decifrabile offline"
+descrizione = "Password salvate in Chrome/Edge (Login Data, Login Data For Account) con decifratura della catena DPAPI (v10/v11) e v20/App-Bound (bootkey, chiave LSA, DPAPI_SYSTEM, master key di sistema e dell'utente, chiavi KSP) quando il materiale e il segreto dell'utente sono disponibili"
 ingresso = [
   "Users/*/AppData/Local/Google/Chrome/User Data/*/Login Data{, For Account}",
   "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Login Data{, For Account}",

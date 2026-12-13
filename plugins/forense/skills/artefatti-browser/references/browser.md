@@ -46,25 +46,34 @@ dell'utente; la master key utente sta in `Users/<u>/AppData/Roaming/Microsoft/Pr
 flusso); per sbloccarla serve il segreto dell'utente (password di logon, oppure hash NT ricavato da SAM+SYSTEM).
 
 Decifratura implementata in puro Python (dipendenze `pycryptodome`, `regipy`):
-- **Master key DPAPI**: SHA1(password UTF-16) -> HMAC-SHA1 con SID -> PBKDF2-SHA512 -> AES-CBC, con verifica HMAC.
-- **Blob DPAPI**: chiave di sessione = HMAC-SHA512(masterkey, salt) -> AES-CBC.
+- **Master key DPAPI**: SHA1(password UTF-16) -> HMAC-SHA1 con SID -> derivazione di Windows (NON PBKDF2 RFC:
+  XOR iterato degli HMAC) -> AES-256-CBC, con verifica HMAC (la chiave si sblocca solo se la firma torna).
+- **Blob DPAPI**: chiave di sessione SHA-1 della master key + HMAC, due varianti della firma (tipo 1/2), AES-CBC.
 - **Password v10/v11**: `v10`/`v11` + nonce(12) + ciphertext + tag(16), AES-256-GCM con la chiave AES.
+- **Password v20/App-Bound**: catena di sistema completa (vedi sotto).
 - **Hash NT da SAM**: bootkey dai nomi di classe di `SYSTEM\...\Lsa\{JD,Skew1,GBG,Data}`; hashed bootkey (RC4 o
-  AES); dal valore `V` dell'utente (offset dell'hash NT a 0xA8/0xAC) AES-CBC + DES con le chiavi derivate dal RID.
+  AES, a volte del primo byte della Key0); dal valore `V` dell'utente (offset dell'hash NT a 0xA8/0xAC) AES-CBC + DES con le chiavi derivate dal RID.
 
 Tipi: **Chrome/Edge Logins** (URL, utente, `Cifratura`=prefisso, `Stato decifratura`, date; `Password` solo se
 decifrata), **Passwords and Tokens** (hit derivato per ogni credenziale decifrata). Gli hit con password in chiaro
 hanno l'etichetta `sensibile`.
 
 Trappole e differenze:
-- **v20/App-Bound non decifrabile offline.** Chrome/Edge recenti proteggono la chiave con il servizio App-Bound
-  (DPAPI di SISTEMA + legame al profilo): non si decifra offline nemmeno con l'hash NT. Dichiarata in `Stato
-  decifratura`, non salvata. Su questo caso: 3 password Chrome, tutte v20 in `Login Data For Account`, 0 decifrate
-  (coincide con lo strumento di riferimento, che mostra le 3 credenziali senza password). L'hash NT dell'utente viene comunque ricavato
-  dal SAM (16 byte) e dichiarato in un avviso: utile per v10/v11, inutile contro App-Bound.
+- **v20/App-Bound: decifrabile offline (parser 2.0).** Chrome/Edge recenti proteggono la chiave del browser con
+  il servizio App-Bound. La catena è implementata interamente offline: SYSTEM+SECURITY ausiliari (estratti)
+  -> bootkey e chiave LSA -> segreto `DPAPI_SYSTEM` (MachineKey/UserKey) -> master key di sistema
+  `Windows/System32/Microsoft/Protect/S-1-5-18[/User]` -> `os_crypt.app_bound_encrypted_key` (APPB) nei due
+  livelli (blob di sistema -> blob utente -> framing) -> chiave KSP dai file
+  `ProgramData/Microsoft/Crypto/SystemKeys/*` (livelli 3/4) -> chiave del browser; la verifica del tag GCM
+  sceglie la variante giusta. Per sbloccare le master key utente serve la **password di logon**: la derivazione
+  usa HMAC-SHA1 della password, non l'hash NT (dopo un cambio password remoto l'hash NT può non bastare).
+  Se manca un anello (materiale di sistema, segreto dell'utente, file SystemKeys) il motivo esatto è dichiarato
+  in `Stato decifratura` e la password non viene salvata. L'hash NT ricavato dal SAM resta utile per le v10/v11.
 - **Segreti nel repository: mai.** Le password reali stanno solo in `caso.db` sotto `sviluppo-skill/`. Le prove
-  usano credenziali sintetiche generate in codice.
-- Opzioni: `--password`, `--hash-nt HEX`, `--sid`, `--rid` (default 1000).
+  usano credenziali sintetiche generate in codice (le costanti dei livelli v20 sono pubbliche, prese dal binario
+  di Chrome).
+- Opzioni: `--password`, `--hash-nt HEX`, `--sid`, `--rid` (default 1000); password e SID possono anche stare nel
+  caso (chiavi `password_utente`, `sid_utente_browser`) e il SID si ricava da solo dalle cartella Protect.
 
 ## flusso-browser (in flusso dall'immagine)
 

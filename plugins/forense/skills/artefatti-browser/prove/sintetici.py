@@ -194,65 +194,150 @@ def _guid_stringa(b: bytes) -> str:
     return f"{d1:08x}-{d2:04x}-{d3:04x}-{b[8:10].hex()}-{b[10:16].hex()}"
 
 
-def crea_dpapi(base: Path, browser: str, password: str, sid: str = SID_PROVA):
-    """Crea, in reverse, una master key DPAPI, un blob DPAPI che protegge una chiave AES, e la chiave AES.
+def _kdf_masterkey(hashname: str, passphrase: bytes, salt: bytes, klen: int, rounds: int) -> bytes:
+    """La derivazione della chiave di cifratura di una master key, com'è in Windows (e nel
+    plugin): NON è PBKDF2 RFC 2898, a ogni iterazione l'HMAC prende il XOR parziale."""
+    import struct as _struct
+    out, i = b"", 1
+    while len(out) < klen:
+        derivato = hmac.new(passphrase, salt + _struct.pack("!L", i), hashname).digest()
+        i += 1
+        for _ in range(rounds - 1):
+            derivato = bytes(a ^ b for a, b in zip(derivato, hmac.new(passphrase, derivato, hashname).digest()))
+        out += derivato
+    return out[:klen]
 
-    Scrive la master key in Users/mario/AppData/Roaming/Microsoft/Protect/<SID>/<guid> e restituisce
-    (chiave_aes, local_state_dict). Usa AES-256-CBC + SHA-512 come la DPAPI moderna.
-    """
+
+def crea_masterkey_file(guid_bytes: bytes, chiave_64: bytes, passphrase: bytes, rounds: int = 1000) -> bytes:
+    """Crea in reverse il file di una master key DPAPI (SHA-512 + AES-256, come Windows 10+).
+    Il chiaro è hmac_salt(16) + hmac(64) + chiave(64) = 144 byte, multiplo esatto del blocco:
+    niente riempimento, come nei file veri."""
     import os
     import struct
     from Crypto.Cipher import AES
+    guid = _guid_stringa(guid_bytes)
+    salt = os.urandom(16)
+    hmac_salt = os.urandom(16)
+    k = hmac.new(passphrase, hmac_salt, hashlib.sha512).digest()
+    hmac_val = hmac.new(k, chiave_64, hashlib.sha512).digest()
+    chiaro = hmac_salt + hmac_val + chiave_64
+    assert len(chiaro) % 16 == 0
+    derivata = _kdf_masterkey("sha512", passphrase, salt, 32 + 16, rounds)
+    enc = AES.new(derivata[:32], AES.MODE_CBC, derivata[32:48]).encrypt(chiaro)
+    mk_blob = struct.pack("<I16sIII", 2, salt, rounds, 0x800E, 0x6610) + enc
+    header = b"\x02\x00\x00\x00" + b"\x00" * 8 + guid.encode("utf-16-le") + b"\x00" * 12
+    header += struct.pack("<QQQQ", len(mk_blob), 0, 0, 0)
+    return header + mk_blob
 
+
+def cifra_blob_dpapi(chiave_mk: bytes, guid_bytes: bytes, chiaro: bytes, entropy: bytes = b"") -> bytes:
+    """Crea in reverse un blob DPAPI come li accetta decifra_blob_dpapi: chiave di sessione
+    = HMAC-SHA-1(SHA-1(master key)) sul salt (variante tipo 2) e firma di integrità finale."""
+    import os
+    import struct
+    from Crypto.Cipher import AES
+    k = hashlib.sha1(chiave_mk).digest()
+    salt = os.urandom(16)
+    hmac_field = os.urandom(32)
+    sessione = hmac.new(k, salt + entropy, hashlib.sha512).digest()
+    key = sessione[:32]                                     # aes-256: la derivazione tronca
+    pad = -len(chiaro) % 16 or 16
+    data = AES.new(key, AES.MODE_CBC, b"\x00" * 16).encrypt(chiaro + bytes([pad]) * pad)
+    # intestazione: versione 1 e il GUID del provider DPAPI (d0 8c 9d df...: quello che il
+    # plugin cerca nei file SystemKeys con rfind)
+    provider = b"\xd0\x8c\x9d\xdf\x01\x15\xd1\x11\x8c\x7a\x00\xc0\x4f\xc2\x97\xeb"
+    blob = b"\x01\x00\x00\x00" + provider + struct.pack("<I", 1) + guid_bytes + struct.pack("<I", 0)
+    blob += struct.pack("<I", 0)                            # desc_len
+    blob += struct.pack("<II", 0x6610, 256)                 # calg + algolen
+    blob += struct.pack("<I", len(salt)) + salt
+    blob += struct.pack("<I", 0)                            # hmac1 len
+    blob += struct.pack("<II", 0x800E, 512)                 # halg + hashlen
+    blob += struct.pack("<I", len(hmac_field)) + hmac_field
+    blob += struct.pack("<I", len(data)) + data
+    sign = hmac.new(k, hmac_field + entropy + blob[20:], hashlib.sha512).digest()
+    return blob + struct.pack("<I", len(sign)) + sign
+
+
+def crea_dpapi(base: Path, browser: str, password: str, sid: str = SID_PROVA):
+    """Crea in reverse una master key DPAPI dell'utente, un blob DPAPI che protegge una chiave
+    AES, e la chiave AES (v10/v11). Scrive la master key in
+    Users/mario/AppData/Roaming/Microsoft/Protect/<SID>/<guid> e restituisce
+    (chiave_aes, local_state_dict, chiave della master key, guid bytes della master key).
+    """
+    import os
     guid_bytes = os.urandom(16)
     guid = _guid_stringa(guid_bytes)
     masterkey_64 = os.urandom(64)
 
     secret = hashlib.sha1(password.encode("utf-16-le")).digest()
-    base_key = hmac.new(secret, (sid + "\x00").encode("utf-16-le"), hashlib.sha1).digest()
-
-    # --- file della master key ---
-    salt = os.urandom(16)
-    rounds = 8000
-    hmac_salt = os.urandom(16)
-    k = hmac.new(base_key, hmac_salt, hashlib.sha512).digest()
-    hmac_val = hmac.new(k, masterkey_64, hashlib.sha512).digest()        # 64 byte
-    chiaro = hmac_salt + hmac_val + masterkey_64                          # 16+64+64 = 144
-    derivata = hashlib.pbkdf2_hmac("sha512", base_key, salt, rounds, 32 + 16)
-    key, iv = derivata[:32], derivata[32:48]
-    enc = AES.new(key, AES.MODE_CBC, iv).encrypt(chiaro)
-    mk_blob = struct.pack("<I16sIII", 2, salt, rounds, 0x800E, 0x6610) + enc
-    header = b"\x02\x00\x00\x00" + b"\x00" * 8 + guid.encode("utf-16-le") + b"\x00" * 8
-    header += struct.pack("<QQQQ", len(mk_blob), 0, 0, 0)
-    mk_file = header + mk_blob
+    passphrase = hmac.new(secret, (sid + "\x00").encode("utf-16-le"), hashlib.sha1).digest()
 
     sotto = "Google/Chrome" if browser == "Chrome" else "Microsoft/Edge"
     prot = base / "Users" / "mario" / "AppData" / "Roaming" / "Microsoft" / "Protect" / sid
     prot.mkdir(parents=True, exist_ok=True)
-    (prot / guid).write_bytes(mk_file)
+    (prot / guid).write_bytes(crea_masterkey_file(guid_bytes, masterkey_64, passphrase))
 
-    # --- chiave AES protetta da un blob DPAPI ---
-    import hmac as _hmac  # noqa
-    aes_key = os.urandom(32)
-    salt_b = os.urandom(16)
-    sessione = hmac.new(masterkey_64, salt_b, hashlib.sha512).digest()    # >=32: usata come chiave
-    key_b = sessione[:32]
-    pad = 16 - (len(aes_key) % 16) or 16
-    pt = aes_key + bytes([pad]) * pad
-    enc_data = AES.new(key_b, AES.MODE_CBC, b"\x00" * 16).encrypt(pt)
-    blob = struct.pack("<I", 2) + b"\x00" * 16 + struct.pack("<I", 1) + guid_bytes + struct.pack("<I", 0)
-    blob += struct.pack("<I", 0)                                          # desc_len
-    blob += struct.pack("<II", 0x6610, 256)                              # calg + algolen
-    blob += struct.pack("<I", len(salt_b)) + salt_b
-    blob += struct.pack("<I", 0)                                          # hmac1 len
-    blob += struct.pack("<II", 0x800E, 512)                             # halg + hashlen
-    blob += struct.pack("<I", 0)                                          # hmac2 len
-    blob += struct.pack("<I", len(enc_data)) + enc_data
-    blob += struct.pack("<I", 0)                                          # sign len
-
+    import os as _os                                     # già importato sopra: per chiarezza
+    aes_key = _os.urandom(32)
+    blob = cifra_blob_dpapi(masterkey_64, guid_bytes, aes_key)
     local_state = {"os_crypt": {"encrypted_key": base64_b64encode(b"DPAPI" + blob)}}
     _ = del_browser = sotto  # silenzia linter
-    return aes_key, local_state
+    return aes_key, local_state, masterkey_64, guid_bytes
+
+
+def crea_v20(base: Path, chiave_mk_utente: bytes, guid_utente: bytes, userkey: bytes, flag: int):
+    """Crea in reverse il materiale v20/App-Bound di un profilo: master key di sistema
+    (Protect/S-1-5-18) sbloccata dalla userkey di DPAPI_SYSTEM, chiave KSP in un file SystemKeys
+    (per i livelli 3/4) e il valore APPB di Local State (blob di sistema -> blob utente ->
+    framing -> content). Restituisce (chiave del browser, app_bound_encrypted_key b64)."""
+    import os
+    import struct
+    from Crypto.Cipher import AES, ChaCha20
+    import credenziali_browser as cb                      # costanti dei livelli (chiavi fisse/XOR/entropy)
+
+    # --- master key di sistema ---
+    guid_sys = os.urandom(16)
+    mk_sistema = os.urandom(64)
+    prot = base / "Windows" / "System32" / "Microsoft" / "Protect" / "S-1-5-18"
+    prot.mkdir(parents=True, exist_ok=True)
+    (prot / _guid_stringa(guid_sys)).write_bytes(crea_masterkey_file(guid_sys, mk_sistema, userkey))
+
+    # --- content: chiave del browser incapsulata secondo il livello ---
+    key2 = os.urandom(32)                                  # chiave del GCM finale
+    browser_key = os.urandom(32)
+    iv = os.urandom(12)
+    ct, tag = AES.new(key2, AES.MODE_GCM, nonce=iv).encrypt_and_digest(browser_key)
+    if flag == 1:
+        incapsulata = AES.new(cb._CHIAVE_V20_1, AES.MODE_CBC, b"\x00" * 16).encrypt(key2)
+    elif flag == 2:
+        incapsulata = ChaCha20.new(key=cb._CHIAVE_V20_2, nonce=b"\x00" * 12).encrypt(key2)
+    else:
+        ksp_key = os.urandom(32)
+        xor = cb._XOR_V20_3 if flag == 3 else cb._XOR_V20_4
+        key1 = bytes(a ^ b for a, b in zip(key2, xor))
+        incapsulata = AES.new(ksp_key, AES.MODE_CBC, b"\x00" * 16).encrypt(key1)
+        kdbm = b"KDBM" + struct.pack("<II", 1, len(ksp_key)) + ksp_key
+        sk = base / "ProgramData" / "Microsoft" / "Crypto" / "SystemKeys"
+        sk.mkdir(parents=True, exist_ok=True)
+        nome = f"{os.urandom(16).hex()}_{_guid_stringa(os.urandom(16))}"
+        (sk / nome).write_bytes(b"intestazione-di-prova" + cifra_blob_dpapi(mk_sistema, guid_sys, kdbm,
+                                                                            entropy=cb._ENTROPY_KSP))
+    content = bytes([flag]) + incapsulata + iv + ct + tag                    # 1+32+12+32+16 = 93
+
+    # --- blob utente (framing di validazione) e blob di sistema (APPB) ---
+    header = b"\x03\x00" + b"C:\\Program Files\\Google\\Chrome".ljust(30, b"\x00")[:30]
+    framing = struct.pack("<I", len(header)) + header + struct.pack("<I", len(content)) + content
+    blob2 = cifra_blob_dpapi(chiave_mk_utente, guid_utente, framing)
+    blob1 = cifra_blob_dpapi(mk_sistema, guid_sys, blob2)
+    return browser_key, base64_b64encode(b"APPB" + blob1)
+
+
+def cifra_v20(chiave: bytes, testo: str) -> bytes:
+    import os
+    from Crypto.Cipher import AES
+    nonce = os.urandom(12)
+    ct, tag = AES.new(chiave, AES.MODE_GCM, nonce=nonce).encrypt_and_digest(testo.encode("utf-8"))
+    return b"v20" + nonce + ct + tag
 
 
 def base64_b64encode(b: bytes) -> str:
