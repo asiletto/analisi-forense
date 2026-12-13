@@ -27,6 +27,10 @@ uv run S/elabora.py --caso CASO --immagine IMMAGINE.E01 --fuso Europe/Rome
 
 `--fuso` è il fuso della macchina esaminata, se lo si conosce (nome IANA, nome Windows o `+01:00`): serve a convertire in UTC le fonti in ora locale. Si può dare dopo, rilanciando `crea-caso.py --caso CASO --fuso …`. Se è ignoto, le date in ora locale restano come testo, fuori dalla timeline, con un avviso.
 
+## Dischi cifrati (BitLocker)
+
+Questo motore non decifra: su un volume BitLocker `fsstat`/`enumera` falliscono. Va **sbloccato prima** con la chiave o la password, in sola lettura, e riacquisito un raw del volume decifrato con uno strumento esterno (per esempio `libbde`/`bdemount`, `dislocker`, o un convertitore che accetta `--password`/`--recovery`); poi si elabora quel raw. Un volume decifrato è di solito **nudo**, senza tabella delle partizioni: indicarlo con `--partizione P1` (altrimenti `enumera` avvisa «nessuna partizione principale registrata»). Verificare l'hash dell'immagine originale prima e dopo (lo sblocco è in sola lettura e non deve modificarla) e dichiarare nel report la decifratura fatta. Senza la chiave, il volume resta cifrato e non analizzabile.
+
 ## Le fasi
 
 | Fase | Script | Che cosa fa | Note |

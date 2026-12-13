@@ -35,11 +35,13 @@ uv run S/elabora.py --caso CASO --immagine DISCO.raw --fuso Europe/Rome [--parti
 The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). Per gli altri, in questa versione, **convertire prima** in un raw del file system leggibile, in sola lettura, e poi elaborare quel raw:
 
 - **LVM**: attivare i volumi in sola lettura e acquisire il volume logico (`losetup -r`, `vgchange -an`/monte in ro, `dd`/`qemu-img`); poi elaborare il raw del volume.
-- **LUKS**: aprire in sola lettura con la passphrase/chiave fornita e acquisire il dispositivo mappato.
+- **LUKS**: aprire in sola lettura con la passphrase/chiave fornita (`cryptsetup open --readonly`) e acquisire in un raw il dispositivo mappato.
 - **XFS, Btrfs**: montare in sola lettura (`mount -o ro,norecovery`) e acquisire, oppure usare strumenti dedicati al file system; TSK non li enumera.
 - **QCOW2/VDI/VHDX**: convertire in raw con `qemu-img convert` (non fidarsi di convertitori che falliscono in silenzio sui QCOW2 compressi).
 
 Dichiarare sempre nel report la conversione fatta e verificare l'hash prima e dopo. Il supporto nativo a questi formati è un'estensione futura.
+
+Un raw ricavato così (volume decifrato o convertito) è di solito un **filesystem nudo**, senza tabella delle partizioni: `mmls` non trova nulla e l'orchestratore non lo sceglie da solo. Elaboralo indicando `--partizione P1` (`enumera` altrimenti avvisa «nessuna partizione principale registrata: indicare --partizione»).
 
 ## Gli artefatti Linux prodotti
 
