@@ -29,7 +29,12 @@ uv run S/elabora.py --caso CASO --immagine IMMAGINE.E01 --fuso Europe/Rome
 
 ## Dischi cifrati (BitLocker)
 
-Questo motore non decifra: su un volume BitLocker `fsstat`/`enumera` falliscono. Va **sbloccato prima** con la chiave o la password, in sola lettura, e riacquisito un raw del volume decifrato con uno strumento esterno (per esempio `libbde`/`bdemount`, `dislocker`, o un convertitore che accetta `--password`/`--recovery`); poi si elabora quel raw. Un volume decifrato è di solito **nudo**, senza tabella delle partizioni: indicarlo con `--partizione P1` (altrimenti `enumera` avvisa «nessuna partizione principale registrata»). Verificare l'hash dell'immagine originale prima e dopo (lo sblocco è in sola lettura e non deve modificarla) e dichiarare nel report la decifratura fatta. Senza la chiave, il volume resta cifrato e non analizzabile.
+Questo motore non decifra. `crea-caso` riconosce un volume BitLocker dalla firma (anche BitLocker To Go, il cui volume FAT "di scoperta" TSK elencherebbe senza errori pur non contenendo i dati):
+
+- se è **l'intera immagine** (una chiavetta o un volume acquisito da solo) si ferma e dice di sbloccarla prima;
+- se è **una partizione** la elenca con la nota `[BitLocker: da preparare]` e un avviso. Se è il volume più grande (il tipico C: cifrato accanto a una piccola partizione di ripristino in chiaro) **non sceglie nessuna partizione principale**, per non far elaborare in silenzio quella sbagliata: decidi tu, oppure prepara il volume.
+
+Il volume va **sbloccato prima** con la chiave o la password, in sola lettura, e riacquisito in un raw del volume decifrato con uno strumento esterno (per esempio `libbde`, `dislocker`, o un convertitore che accetta `--password`/`--recovery`); poi si elabora quel raw. Un volume decifrato è un file system nudo, senza tabella delle partizioni: `crea-caso` lo sceglie da solo come principale. Verificare l'hash dell'immagine originale prima e dopo (lo sblocco è in sola lettura e non deve modificarla) e dichiarare nel report la decifratura fatta. Senza la chiave, il volume resta cifrato e non analizzabile. Lo stesso riconoscimento vale per QCOW2, VDI, LUKS e LVM2 (vedi la skill `elabora-disco-linux`).
 
 ## Le fasi
 
@@ -94,7 +99,7 @@ Il file dello strumento di riferimento è aperto in sola lettura. Si confrontano
 
 ## Limiti dichiarati
 
-- Solo dischi Windows (NTFS); una partizione per volta (predefinita: la NTFS più grande; `--partizione` per le altre).
+- Dischi Windows (NTFS) qui; per Linux (ext2/3/4) vedi `elabora-disco-linux`. Una partizione per volta: predefinita la NTFS più grande; senza NTFS la ext più grande; con una sola partizione, quella; nessuna se il volume più grande è cifrato o LVM. `--partizione` per le altre.
 - Niente carving, niente membri di archivio nei parser in flusso, niente derivazioni (ricerche dagli URL, identificatori): previsti, non ancora scritti. Quello che lo strumento di riferimento ricava per carving da copie shadow e spazio non allocato (versioni intermedie di file riscritti più volte) qui non c'è: le copie shadow danno una versione per copia, non la storia dei blocchi.
 - Copie shadow: solo volumi NTFS in E01 o raw; i flussi alternativi con nome si enumerano (non le date `$FILE_NAME`, che restano vuote); i file cancellati dentro la copia si enumerano ma non si estraggono.
 - Le ricerche a tutto testo indicizzano testi, elenchi e identificativi di evento: non date, né numeri senza ruolo, né il contenuto dei file.

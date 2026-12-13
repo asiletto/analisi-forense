@@ -10,20 +10,21 @@ Il repository è un *marketplace* di plugin con un plugin solo, **`forense`**. I
 
 ## Che cosa contiene
 
-Otto skill. Elaborano e costruiscono il caso (dischi Windows e Linux) e ne spiegano gli artefatti e il metodo.
+Nove skill. Elaborano e costruiscono il caso (dischi Windows e Linux, dump di RAM) e ne spiegano gli artefatti e il metodo.
 
 | Skill | A che serve |
 |---|---|
 | `/forense:elabora-disco-windows` | **L'orchestratore.** Dall'immagine al database del caso: partizioni, copie shadow, elenco completo del file system con date e file cancellati, estrazione controllata dei soli file di sistema, lancio di tutti i parser, timeline unificata, ricerca a testo pieno, deduplica, collaudo contro lo strumento di riferimento. Il motore è **generico**: elabora anche i dischi Linux |
 | `/forense:elabora-disco-linux` | **Disco Linux (ext2/3/4).** Guida all'elaborazione di un'immagine Linux con lo stesso motore: scelta della partizione radice, fuso dalla configurazione, parser degli artefatti Linux; XFS/Btrfs/LVM/LUKS vanno convertiti prima |
 | `/forense:artefatti-linux` | **9 parser** Linux: account e gruppi, journal di systemd, cronologie della shell, accessi utmp/wtmp/btmp, cron, persistenza/avvio (unità systemd, `*.wants`, autostart, `rc.local`, `ld.so.preload`), pacchetti dpkg/apt, rete e identità del sistema, cestino e file recenti |
-| `/forense:artefatti-windows` | **22 parser** degli artefatti di Windows: registro (sistema, programmi, persistenza, utente, shellbag, PCA), eventi, Prefetch, LNK e jump list, attività pianificate, USN/$LogFile/$MFT, SRUM, Amcache, Cestino, Cestino, SetupAPI (USB), documenti, media, file cifrati/strumenti anti-forensi |
+| `/forense:artefatti-windows` | **22 parser** degli artefatti di Windows: registro (sistema, programmi, persistenza, utente, shellbag, PCA), eventi, Prefetch, LNK e jump list, attività pianificate, USN/$LogFile/$MFT, SRUM, Amcache, Cestino, SetupAPI (USB), documenti, media, file cifrati/strumenti anti-forensi |
 | `/forense:artefatti-browser` | **4 parser** per Chrome ed Edge (Chromium): cronologia, visite, download, ricerche, cookie, autofill, favicon, top sites; cache, Local Storage, Sync Data, IndexedDB, sessioni; WebCache ESE di Edge/IE; **decifratura delle password** salvate (catena DPAPI) |
 | `/forense:recupero-da-flusso` | **Carving** per firma da spazio non allocato, pagefile/swapfile/hiberfil e slack: immagini, video, audio, archivi, PDF, RTF, PSD — replica gli hit `hit_type=1` dello strumento di riferimento |
 | `/forense:archivi` | Apre gli archivi (ZIP, TAR, GZIP, anche **annidati**) in memoria e registra i file contenuti come sorgenti a sé, così che gli altri parser analizzino anche i file *dentro* gli archivi |
+| `/forense:artefatti-memoria` | **Dump di RAM** Windows e Linux con **Volatility 3**: sistema e ora del dump, processi (anche terminati, con righe di comando), connessioni di rete, servizi, regioni malfind, comandi bash; nello stesso caso e nella stessa timeline del disco della macchina |
 | `/forense:analisi-forense` | **Il metodo d'indagine:** catena di custodia, ordine di lavoro, comandi per ogni tipo di evidenza (disco, RAM, rete, Android), errori tipici, modello di relazione |
 
-In tutto **37 parser** (28 per Windows e di formato, 9 per Linux). I nomi dei tipi di artefatto e dei campi seguono quelli dello strumento di riferimento dove esistono, per rendere i risultati confrontabili; gli artefatti solo-Linux senza un nome consolidato stanno nel gruppo "Nostri", in italiano.
+In tutto **38 parser** (28 per Windows e di formato, 9 per Linux, 1 per la RAM). I nomi dei tipi di artefatto e dei campi seguono quelli dello strumento di riferimento dove esistono, per rendere i risultati confrontabili; gli artefatti solo-Linux senza un nome consolidato stanno nel gruppo "Nostri", in italiano.
 
 Dettagli, comandi e limiti per ogni parser: [plugins/forense/README.md](plugins/forense/README.md) e i file `references/` di ogni skill.
 
@@ -64,6 +65,7 @@ Le librerie Python usate, e che cosa leggono:
 | `libesedb-python` | database ESE/EDB: SRUM (`SRUDB.dat`), WebCache di Edge/IE |
 | `olefile` | contenitori OLE: jump list, vecchi documenti Office, metadati |
 | `pycryptodome` | DPAPI e AES-GCM, per decifrare le password dei browser |
+| `volatility3` | **dump di RAM** Windows e Linux (Volatility 3 come libreria: nessun programma da installare): processi, rete, servizi, malfind, bash |
 | `libewf-python`, `libvshadow-python`, `pytsk3` | accesso a E01 e copie shadow a livello di libreria dove serve |
 | *libreria standard* (`zipfile`, `tarfile`, `gzip`, `sqlite3`, `struct`…) | archivi, carving, parser dei database SQLite dei browser, DPAPI in puro Python |
 
@@ -102,6 +104,10 @@ Il contratto che ogni parser deve rispettare è in [`plugins/forense/lib/CONTRAT
 - **uv** ([installazione](https://docs.astral.sh/uv/getting-started/installation/)): lancia gli script e installa da solo le dipendenze Python. Serve la rete al primo lancio di ogni parser.
 - **SQLite con FTS5**.
 - macOS o Linux. Python non va installato a parte: lo gestisce `uv`.
+- **Facoltativi, solo per certe evidenze** (dichiarati; il plugin li usa se ci sono e, se mancano, lo dice):
+  - **simboli di Volatility** per la RAM: i pacchetti `windows.zip` per Windows, il profilo ISF del kernel esatto per Linux (skill `artefatti-memoria`);
+  - **`qemu-img`** per convertire in raw i dischi QCOW2 e VDI;
+  - **`cryptsetup`** (solo Linux) per aprire in sola lettura i volumi LUKS.
 
 Lo script `verifica-ambiente.py` della skill `elabora-disco-windows` controlla che ci sia tutto e dice che cosa manca. Non installa nulla.
 
@@ -125,7 +131,7 @@ Poi, in una conversazione: «elabora questo disco Windows: `/percorso/immagine.E
 - **L'evidenza non viene mai modificata**: l'immagine è aperta in sola lettura e tutto il prodotto va nella cartella del caso, che scegli tu e che deve stare **fuori** dalla cartella dell'evidenza.
 - **Nessun file sospetto finisce sul disco.** Dall'immagine vengono copiati solo file di sistema (hive, `.evtx`, database SQLite/ESE di sistema, `.lnk`, Prefetch, metadati NTFS, log di testo, attività pianificate, master key DPAPI), ciascuno dopo un controllo sulla struttura. Eseguibili, script, archivi, documenti, media, pagine web e contenuti di cache sono letti **solo in flusso**: nel database finiscono hash, dimensione e tipo, mai il contenuto. I byte recuperati dal carving e i membri degli archivi non toccano mai il disco. Su una macchina con antivirus un file ostile estratto verrebbe bloccato — e resterebbe comunque un rischio.
 - **Le password dei browser decifrate sono un dato sensibile**: vengono salvate nel caso con un'etichetta apposita. La cartella del caso contiene dati dell'evidenza (hive, cronologie, registri, credenziali): trattala con la stessa riservatezza dell'immagine e **non metterla in un repository**.
-- **Limiti attuali**: dischi **Windows (NTFS)** e **Linux (ext2/3/4)**, in container E01, raw, VMDK, VHD e VHDX; altri file system (XFS, Btrfs, APFS…), i volumi LVM e i dischi **cifrati (BitLocker, LUKS)** vanno prima convertiti o decifrati in un raw in sola lettura con strumenti esterni (per esempio `qemu-img convert`, `cryptsetup open --readonly`, libbde/dislocker), che poi si elabora — un raw così è di solito un volume nudo, da indicare con `--partizione P1`; browser solo Chromium (Chrome, Edge) — non Firefox; password **App-Bound v20** non decifrabili offline (recuperabili solo avviando il disco in una VM isolata o per via della DPAPI di SYSTEM); il carving non ricompone i file frammentati e salta i formati senza fine affidabile; gli archivi 7z/RAR/CAB non vengono espansi. Il collaudo contro lo strumento di riferimento confronta gli hit ricavati per parsing e mostra a parte il carving.
+- **Limiti attuali**: dischi **Windows (NTFS)** e **Linux (ext2/3/4)**, in container E01, raw, VMDK, VHD e VHDX; altri file system (XFS, Btrfs, APFS…), i volumi LVM e i dischi **cifrati (BitLocker, LUKS)** vanno prima convertiti o decifrati in un raw in sola lettura con strumenti esterni (per esempio `qemu-img convert`, `cryptsetup open --readonly`, libbde/dislocker), che poi si elabora (la partizione principale, anche di un volume nudo, viene scelta da sola). Il plugin riconosce questi formati dalla firma, anche un QCOW2 senza estensione, e invece di produrre un caso vuoto si ferma e dice come prepararli; browser solo Chromium (Chrome, Edge) — non Firefox; password **App-Bound v20** non decifrabili offline (recuperabili solo avviando il disco in una VM isolata o per via della DPAPI di SYSTEM); il carving non ricompone i file frammentati e salta i formati senza fine affidabile; gli archivi 7z/RAR/CAB non vengono espansi. Il collaudo contro lo strumento di riferimento confronta gli hit ricavati per parsing e mostra a parte il carving.
 - I nomi dei tipi di artefatto e dei campi riprendono quelli di uno strumento forense commerciale di riferimento. Questo progetto non è affiliato né approvato dal suo produttore: ne riusa la nomenclatura solo per rendere confrontabili i risultati.
 
 ---

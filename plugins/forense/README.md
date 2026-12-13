@@ -1,6 +1,6 @@
 # Plugin `forense`
 
-Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagine di un disco **Windows o Linux** in **un database SQLite del caso** e lo interroga: è la replica, con The Sleuth Kit e script Python, del lavoro che lo strumento di riferimento fa quando "processa" un'evidenza.
+Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagine di un disco **Windows o Linux** e i **dump di RAM** in **un database SQLite del caso** e lo interroga: è la replica, con The Sleuth Kit e script Python, del lavoro che lo strumento di riferimento fa quando "processa" un'evidenza.
 
 > Strumento di studio: non certificato, incompleto, può sbagliare. Il database è un indice: ogni fatto va riverificato sull'evidenza.
 
@@ -12,6 +12,10 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 | `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; XFS/Btrfs/LVM/LUKS da convertire prima |
 | `/forense:artefatti-windows` | sapere quali artefatti sono coperti, lanciare un parser da solo, aggiungerne uno |
 | `/forense:artefatti-linux` | i 9 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti) |
+| `/forense:artefatti-browser` | i 4 parser di Chrome ed Edge (cronologia, download, cookie, cache, sessioni, WebCache, password salvate via DPAPI) |
+| `/forense:recupero-da-flusso` | carving per firma da spazio non allocato, file di paging/ibernazione e slack |
+| `/forense:archivi` | file dentro gli archivi ZIP, TAR, GZIP (anche annidati), letti in memoria |
+| `/forense:artefatti-memoria` | dump di RAM Windows e Linux con Volatility 3: processi, rete, servizi, malfind, bash |
 | `/forense:analisi-forense` | condurre l'indagine: presa in carico, ordine di lavoro, relazione |
 
 ## Installazione
@@ -24,6 +28,7 @@ Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagi
 ## Requisiti
 
 The Sleuth Kit (con libewf per gli E01), `uv`, SQLite con FTS5 (quello incluso in Python va bene). macOS o Linux.
+Facoltativi, dichiarati e solo per certe evidenze: Volatility 3 per la RAM (lo installa `uv`, servono i simboli), `qemu-img` per i dischi QCOW2/VDI, `cryptsetup` per i volumi LUKS. `verifica-ambiente.py` dice che cosa c'è.
 
 ```sh
 uv run skills/elabora-disco-windows/scripts/verifica-ambiente.py
@@ -75,14 +80,20 @@ Schema e viste: [skills/elabora-disco-windows/references/database.md](skills/ela
 plugins/forense/
 ├── .claude-plugin/plugin.json
 ├── lib/                              codice condiviso tra le skill
-│   ├── schema.sql  schema-rev2..4.sql  casodb.py  tempo.py  immagine.py  parser_comune.py
-│   ├── registro.py  shellitem.py  flusso.py  tipi_comuni.py   moduli condivisi dai parser
+│   ├── schema.sql  schema-rev2..5.sql  casodb.py  tempo.py  immagine.py  parser_comune.py
+│   ├── registro.py  shellitem.py  flusso.py  tipi_comuni.py  archivio.py  copie_shadow.py  ricerca.py
 │   ├── tipi-riferimento.tsv                nomi di tipi e campi dello strumento di riferimento (per il confronto)
 │   ├── CONTRATTO-PARSER.md           come si scrive un parser
-│   └── prove/prova_lib.py
+│   └── prove/                        prove della libreria
 └── skills/
-    ├── elabora-disco-windows/        SKILL.md, estrazione.toml, scripts/, references/
+    ├── elabora-disco-windows/        SKILL.md, estrazione.toml, scripts/ (orchestratore e fasi), references/, prove/
+    ├── elabora-disco-linux/          SKILL.md (stesso motore)
     ├── artefatti-windows/            SKILL.md, parser.toml, scripts/, prove/
+    ├── artefatti-linux/              SKILL.md, parser.toml, scripts/, prove/
+    ├── artefatti-browser/            SKILL.md, parser.toml, scripts/, prove/
+    ├── recupero-da-flusso/           SKILL.md, parser.toml, scripts/, prove/
+    ├── archivi/                      SKILL.md, parser.toml, scripts/, prove/
+    ├── artefatti-memoria/            SKILL.md, parser.toml, scripts/, prove/
     └── analisi-forense/              SKILL.md, references/, scripts/
 ```
 
@@ -94,7 +105,11 @@ plugins/forense/
 | Parser (22: Prefetch, registro, eventi, LNK e jump list, attività pianificate, Shellbags, USN, `$LogFile`, SRUM, Amcache, Cestino, setupapi, documenti, media, cifrati...) | fatti; collaudati contro lo strumento di riferimento su un solo caso (un portatile Windows 11), differenze nelle schede di `artefatti-windows`; i tipi non presenti in quel disco sono provati solo con dati sintetici |
 | Copie shadow | aperte come volumi: enumerate e, per i soli file diversi dal vivo, estratte e passate ai parser (hit `recuperato`) |
 | Deduplica, indice di ricerca, timeline | fatti |
-| Browser (cronologia, cookie), carving, archivi annidati, derivazioni (ricerche dagli URL, identificatori) | non fatti |
+| Disco Linux ext2/3/4 (9 parser Linux) | fatto; provato su un disco Debian 12 |
+| Browser Chromium, carving, archivi annidati | fatti |
+| Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e segnalati, da convertire o decifrare prima |
+| Dump di RAM (Volatility 3) | fatto: processi, rete, servizi, malfind, bash; provato su un dump Windows 7 e su uno Linux Debian 12 |
+| Derivazioni (ricerche dagli URL, identificatori), Android, Firefox | non fatti |
 
 ## Licenza
 

@@ -37,6 +37,7 @@ class FakeImmagine:
     copie_per_settore = {}         # settore_inizio -> lista di dict copie shadow
     copie_sollevano = set()        # settori per cui copie_shadow solleva
     fs_solleva = False             # se True, file_system solleva (guasto a metà transazione)
+    formato_per_settore = {}       # settore_inizio -> "QCOW2"/"LUKS"/"BitLocker"/... (0 = immagine intera)
     info_finte = {}
 
     def __init__(self, percorso):
@@ -47,6 +48,9 @@ class FakeImmagine:
 
     def partizioni(self):
         return list(FakeImmagine.partizioni_finte)
+
+    def formato_volume(self, settore=0, byte_settore=512):
+        return FakeImmagine.formato_per_settore.get(settore)
 
     def file_system(self, settore):
         if FakeImmagine.fs_solleva:
@@ -79,6 +83,7 @@ def partizioni_standard():
     }
     FakeImmagine.copie_sollevano = set()
     FakeImmagine.fs_solleva = False
+    FakeImmagine.formato_per_settore = {}
 
 
 def esegui(argv, con_fake=True):
@@ -185,6 +190,84 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertFalse(r["nuovo"])                                       # caso già esistente
         self.assertEqual(r["chiavi"]["immagine_sha256"], h)               # normalizzato in minuscolo
         self.assertEqual(r["chiavi"]["partizione_principale"], "P2")
+
+    # ---- scelta della partizione principale senza NTFS
+    def _principale(self, parti, fs):
+        FakeImmagine.partizioni_finte = [immagine.Partizione(s, st, n, 512, "") for s, st, n in parti]
+        FakeImmagine.fs_per_settore = fs
+        FakeImmagine.copie_per_settore = {}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        return json.loads(out)["chiavi"].get("partizione_principale")
+
+    def test_principale_disco_linux(self):
+        # come un cloud server: BOOT ext4 piccola, EFI FAT32, root ext4 grande -> la ext più grande
+        self.assertEqual(self._principale(
+            [("P1", 2048, 2000, ), ("P2", 4096, 400), ("P3", 8192, 90000)],
+            {2048: {"file_system": "Ext4"}, 4096: {"file_system": "FAT32"}, 8192: {"file_system": "Ext4"}}), "P3")
+
+    def test_principale_dual_boot_preferisce_ntfs(self):
+        # Windows + Linux: resta la NTFS anche se la ext è più grande
+        self.assertEqual(self._principale(
+            [("P1", 2048, 5000), ("P2", 9000, 80000)],
+            {2048: {"file_system": "NTFS"}, 9000: {"file_system": "Ext4"}}), "P1")
+
+    def test_principale_volume_nudo(self):
+        # una sola partizione (volume decifrato senza tabella): quella, anche se FAT
+        self.assertEqual(self._principale([("P1", 0, 131072)], {0: {"file_system": "FAT16"}}), "P1")
+
+    def test_principale_assente_con_fs_non_letto(self):
+        # EFI FAT32 + XFS (che TSK non riconosce): nessuna principale, non la FAT di avvio
+        self.assertIsNone(self._principale(
+            [("P1", 2048, 400), ("P2", 4096, 90000)], {2048: {"file_system": "FAT32"}, 4096: None}))
+
+    # ---- contenitori e volumi da preparare prima
+    def test_immagine_qcow2_si_ferma(self):
+        # QCOW2 senza estensione (snapshot di un provider cloud): TSK lo leggerebbe come raw
+        FakeImmagine.formato_per_settore = {0: "QCOW2"}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img("snapshot"))])
+        self.assertNotEqual(codice, 0)
+        self.assertIn("QCOW2", err)
+        self.assertIn("qemu-img convert", err)
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        self.assertIsNone(caso.leggi("immagine"))                         # nulla registrato a metà
+        caso.chiudi()
+
+    def test_volume_nudo_luks_si_ferma(self):
+        FakeImmagine.formato_per_settore = {0: "LUKS"}
+        codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertNotEqual(codice, 0)
+        self.assertIn("cryptsetup open --readonly", err)
+
+    def _avvisi(self):
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        righe = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE livello = 'avviso'")]
+        caso.chiudi()
+        return righe
+
+    def test_partizione_bitlocker_grande_niente_principale(self):
+        # portatile: ripristino NTFS piccolo in chiaro + C: BitLocker grande -> nessuna principale
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 2048, 1000, 512, "NTFS / exFAT (0x07)"),
+                                         immagine.Partizione("P2", 4096, 90000, 512, "NTFS / exFAT (0x07)")]
+        FakeImmagine.fs_per_settore = {2048: {"file_system": "NTFS"}, 4096: None}
+        FakeImmagine.copie_per_settore = {}
+        FakeImmagine.formato_per_settore = {4096: "BitLocker"}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertNotIn("partizione_principale", r["chiavi"])
+        self.assertIn("[BitLocker: da preparare]", r["partizioni"][1]["descrizione"])
+        avvisi = self._avvisi()
+        self.assertTrue(any("P2: volume BitLocker" in a for a in avvisi), avvisi)
+        self.assertTrue(any("--partizione P1" in a for a in avvisi), avvisi)
+
+    def test_partizione_lvm_piccola_non_blocca_la_principale(self):
+        # NTFS grande + piccolo volume LVM: principale la NTFS, avviso sull'LVM
+        FakeImmagine.formato_per_settore = {8192: "LVM2"}
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0, err)
+        self.assertEqual(json.loads(out)["chiavi"]["partizione_principale"], "P1")
+        self.assertTrue(any("P3: volume LVM2" in a for a in self._avvisi()))
 
     def test_rilancio_stessa_immagine_non_duplica(self):
         p = self.img()

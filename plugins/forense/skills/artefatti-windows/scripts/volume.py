@@ -124,15 +124,15 @@ def elabora(caso, es, file, args):
                 def cerca(rx):
                     m = re.search(rx, t, re.MULTILINE)
                     return m.group(1).strip() if m else None
-                cl = cerca(r"^Cluster Size:\s*(\d+)")
-                rng = cerca(r"^Total Cluster Range:\s*(\d+ - \d+)")
+                cl = cerca(r"^Cluster Size:[ \t]*(\d+)")
+                rng = cerca(r"^Total Cluster Range:[ \t]*(\d+ - \d+)")
                 spc = int(cl) // bps if cl else None
-                v["File System"] = {"FAT32": "Microsoft FAT32"}.get(cerca(r"^File System Type:\s*(.+)$"), cerca(r"^File System Type:\s*(.+)$"))
+                v["File System"] = {"FAT32": "Microsoft FAT32"}.get(cerca(r"^File System Type:[ \t]*(.+)$"), cerca(r"^File System Type:[ \t]*(.+)$"))
                 v["Sectors per cluster"] = spc
-                seriale = cerca(r"^Volume ID:\s*0x([0-9a-fA-F]+)")
+                seriale = cerca(r"^Volume ID:[ \t]*0x([0-9a-fA-F]+)")
                 if seriale:
                     v["Volume Serial Number"] = seriale.upper()
-                v["Volume Name"] = (cerca(r"^Volume Label \(Root Directory\):\s*(.*)$") or cerca(r"^Volume Label \(Boot Sector\):\s*(.*)$") or "").strip() or None
+                v["Volume Name"] = (cerca(r"^Volume Label \(Root Directory\):[ \t]*(.*)$") or cerca(r"^Volume Label \(Boot Sector\):[ \t]*(.*)$") or "").strip() or None
                 v["Total Sectors"] = n
                 v["Ending Sector"] = ini + n
                 if rng and spc:
@@ -140,7 +140,7 @@ def elabora(caso, es, file, args):
                     totale = z - a + 1
                     v["Total Clusters"] = totale
                     v["Total Capacity (Bytes)"] = totale * spc * bps
-                    lib = cerca(r"^Free Sector Count \(FS Info\):\s*(\d+)")
+                    lib = cerca(r"^Free Sector Count \(FS Info\):[ \t]*(\d+)")
                     if lib:
                         liberi = int(lib) // spc
                         v["Free Clusters"] = liberi

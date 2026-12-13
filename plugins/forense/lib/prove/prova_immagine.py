@@ -332,6 +332,15 @@ IMG_STAT = (
     "SHA1 hash of data: 0123456789abcdef0123456789abcdef01234567\n"
 )
 
+IMG_STAT_RAW = (                       # formato reale di img_stat (TSK 4.12) su un raw
+    "IMAGE FILE INFORMATION\n"
+    "--------------------------------------------\n"
+    "Image Type: raw\n"
+    "\n"
+    "Size in bytes: 33554432\n"
+    "Sector size:\t512\n"
+)
+
 MMLS = (
     "DOS Partition Table\n"
     "Offset Sector: 0\n"
@@ -391,6 +400,65 @@ class ProvaMetodiImmagine(unittest.TestCase):
             parti = self.img.partizioni()
         self.assertEqual(len(parti), 1)
         self.assertEqual((parti[0].sigla, parti[0].settore_inizio, parti[0].n_settori), ("P1", 0, 2000))
+
+    def test_file_system_ext4_senza_nome(self):
+        # uscita reale di fsstat su una ext4 senza nome: l'etichetta resta vuota, non "Volume ID: …"
+        testo = ("FILE SYSTEM INFORMATION\n--------------------------------------------\n"
+                 "File System Type: Ext4\nVolume Name: \nVolume ID: 0123456789abcdef0123456789abcdef\n\n"
+                 "Last Written at: 2020-03-05 10:00:00 (UTC)\n")
+        with _patch_run({"fsstat": testo.encode()}):
+            fs = self.img.file_system(self.SETT)
+        self.assertEqual(fs["file_system"], "Ext4")
+        self.assertNotIn("etichetta", fs)
+        self.assertEqual(fs["seriale"], "0123456789abcdef0123456789abcdef")
+
+    def test_file_system_fat_etichetta_dal_boot_sector(self):
+        # FAT: "Volume Name" assente, si usa l'etichetta del settore di avvio
+        testo = "File System Type: FAT32\nVolume ID: 0x1234abcd\nVolume Label (Boot Sector): UEFI       \n"
+        with _patch_run({"fsstat": testo.encode()}):
+            fs = self.img.file_system(self.SETT)
+        self.assertEqual((fs["etichetta"], fs["seriale"]), ("UEFI", "0x1234abcd"))
+
+    def test_formato_da_firma(self):
+        settore = lambda pos, firma: bytes(pos) + firma + bytes(1024 - pos - len(firma))
+        self.assertEqual(immagine.formato_da_firma(b"QFI\xfb\x00\x00\x00\x03" + bytes(1016)), "QCOW2")
+        self.assertEqual(immagine.formato_da_firma(b"<<< Oracle VM VirtualBox Disk Image >>>\n" + bytes(984)), "VDI")
+        self.assertEqual(immagine.formato_da_firma(b"LUKS\xba\xbe\x00\x02" + bytes(1016)), "LUKS")
+        self.assertEqual(immagine.formato_da_firma(settore(3, b"-FVE-FS-")), "BitLocker")
+        self.assertEqual(immagine.formato_da_firma(settore(424, bytes.fromhex("3bd66749292ed84a8399f6a339e3d001"))),
+                         "BitLocker")                                     # BitLocker To Go (volume FAT di scoperta)
+        lvm = bytearray(1024); lvm[512:520] = b"LABELONE"; lvm[536:544] = b"LVM2 001"
+        self.assertEqual(immagine.formato_da_firma(bytes(lvm)), "LVM2")
+        self.assertIsNone(immagine.formato_da_firma(settore(3, b"NTFS    ")))
+        self.assertIsNone(immagine.formato_da_firma(settore(510, b"\x55\xaa")))   # MBR qualunque
+        self.assertIsNone(immagine.formato_da_firma(b""))
+        self.assertEqual(set(immagine.DA_PREPARARE), {"QCOW2", "VDI", "LUKS", "BitLocker", "LVM2"})
+
+    def test_formato_volume(self):
+        chiamate = []
+        vero = _fabbrica_run({"img_cat": b"QFI\xfb" + bytes(1020)})
+        with mock.patch.object(immagine.subprocess, "run", lambda a, *k, **kw: chiamate.append(a) or vero(a, *k, **kw)):
+            self.assertEqual(self.img.formato_volume(), "QCOW2")
+            self.img.formato_volume(2048)
+        self.assertNotIn("-s", chiamate[0])                               # TSK rifiuta "-s 0"
+        self.assertEqual(chiamate[0][1:3], ["-e", "1"])
+        self.assertEqual(chiamate[1][1:5], ["-s", "2048", "-e", "2049"])
+        with _patch_run({"img_cat": b"LUKS\xba\xbe" + bytes(4090)}):
+            self.assertEqual(self.img.formato_volume(2048, 4096), "LUKS")  # settore da 4 KiB: uno solo basta
+        with _patch_run({"img_cat": (b"", 1)}):
+            self.assertIsNone(self.img.formato_volume(2048))              # illeggibile -> None, nessuna eccezione
+
+    def test_informazioni_raw(self):
+        # img_stat su un raw scrive "Size in bytes", non "Size of data in bytes" (E01/VMDK/VHD)
+        with _patch_run({"img_stat": IMG_STAT_RAW.encode()}):
+            info = self.img.informazioni()
+        self.assertEqual((info["tipo"], info["dimensione"]), ("raw", "33554432"))
+
+    def test_partizioni_senza_tabella_raw(self):
+        # volume nudo in un raw (es. volume decifrato): la partizione P1 copre tutto il file
+        with _patch_run({"mmls": (b"", 1), "img_stat": IMG_STAT_RAW.encode()}):
+            parti = self.img.partizioni()
+        self.assertEqual((parti[0].sigla, parti[0].settore_inizio, parti[0].n_settori), ("P1", 0, 65536))
 
     def test_file_system(self):
         with _patch_run({"fsstat": FSSTAT.encode()}):

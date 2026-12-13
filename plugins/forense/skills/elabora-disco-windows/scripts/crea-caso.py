@@ -86,6 +86,12 @@ def main() -> int:
                 raise casodb.ErroreCaso(f"il caso è già legato a un'altra immagine: {registrata}")
             img = immagine.Immagine(percorso)
             if not registrata:
+                # un contenitore o volume che TSK non decodifica (un QCOW2 passa per raw senza errori)
+                # darebbe un caso vuoto o fuorviante: meglio fermarsi e dire che cosa fare
+                formato = img.formato_volume(0)
+                if formato:
+                    raise casodb.ErroreCaso(f"l'immagine è un volume {formato}, che Sleuth Kit non legge così: "
+                                            f"{immagine.DA_PREPARARE[formato]}, poi elaborare quel raw")
                 # tutto o niente: se qualcosa fallisce il caso non resta registrato a metà
                 info = img.informazioni()
                 partizioni = img.partizioni()
@@ -99,20 +105,36 @@ def main() -> int:
                             caso.imposta("immagine_" + k, info[k])
                     radice = caso.aggiungi_sorgente("immagine", None, nome=percorso.name,
                                                     dimensione=int(info.get("dimensione") or 0) or None)
-                    migliore = (0, None)
+                    # partizione principale: la NTFS più grande; se non ce ne sono, la ext più grande
+                    # (disco Linux); se l'immagine ha una partizione sola (volume nudo, es. decifrato),
+                    # quella, qualunque file system TSK riconosca. Un FAT di avvio accanto a un file
+                    # system che TSK non legge (XFS, Btrfs) non diventa mai principale.
+                    migliore: dict[int, tuple[int, str]] = {}   # priorità -> (n_settori, sigla)
+                    da_preparare = (0, "", "")                  # il volume cifrato/LVM più grande: (n_settori, sigla, formato)
                     for p in partizioni:
                         fs = img.file_system(p.settore_inizio) or {}
+                        formato = img.formato_volume(p.settore_inizio, p.byte_settore)
+                        descrizione = p.descrizione
+                        if formato:     # cifrata o LVM: si elenca, ma non è elaborabile così
+                            descrizione = f"{p.descrizione} [{formato}: da preparare]".strip()
+                            es.avviso(f"{p.sigla}: volume {formato}, non elaborabile così: "
+                                      f"{immagine.DA_PREPARARE[formato]}, poi elaborare quel raw")
+                            if p.n_settori > da_preparare[0]:
+                                da_preparare = (p.n_settori, p.sigla, formato)
                         sid = caso.aggiungi_sorgente("partizione", None, padre_id=radice, nome=p.sigla,
                                                      dimensione=p.n_settori * p.byte_settore)
                         pid = caso.db.execute(
                             "INSERT INTO partizione(sorgente_id, sigla, settore_inizio, n_settori, byte_settore, descrizione, "
                             "file_system, etichetta, seriale, byte_cluster) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                            (sid, p.sigla, p.settore_inizio, p.n_settori, p.byte_settore, p.descrizione,
+                            (sid, p.sigla, p.settore_inizio, p.n_settori, p.byte_settore, descrizione,
                              fs.get("file_system"), fs.get("etichetta"), fs.get("seriale"),
                              int(fs["byte_cluster"]) if fs.get("byte_cluster") else None)).lastrowid
-                        if (fs.get("file_system") or "").upper().startswith("NTFS"):
-                            if p.n_settori > migliore[0]:
-                                migliore = (p.n_settori, p.sigla)
+                        tipo_fs = "" if formato else (fs.get("file_system") or "").upper()
+                        priorita = (0 if tipo_fs.startswith("NTFS") else 1 if tipo_fs.startswith("EXT")
+                                    else 2 if tipo_fs and len(partizioni) == 1 else None)
+                        if priorita is not None and p.n_settori > migliore.get(priorita, (0, ""))[0]:
+                            migliore[priorita] = (p.n_settori, p.sigla)
+                        if tipo_fs.startswith("NTFS"):
                             try:
                                 for c in img.copie_shadow(p.settore_inizio, p.byte_settore):
                                     csid = caso.aggiungi_sorgente("copia_shadow", None, padre_id=sid,
@@ -121,8 +143,16 @@ def main() -> int:
                                                     "VALUES (?,?,?,?,?)", (pid, c["numero"], c["identificativo"], c["creata_utc"], csid))
                             except Exception as e:
                                 es.errore(f"copie shadow di {p.sigla} non lette", eccezione=e)
-                    if migliore[1]:
-                        caso.imposta("partizione_principale", migliore[1])
+                    scelta = migliore[min(migliore)] if migliore else None
+                    if scelta and da_preparare[0] > scelta[0]:
+                        # es. C: cifrato BitLocker accanto a un piccolo ripristino NTFS in chiaro: non
+                        # far elaborare in silenzio la partizione sbagliata
+                        es.avviso(f"nessuna partizione principale: il volume più grande ({da_preparare[1]}, "
+                                  f"{da_preparare[2]}) va preparato prima; per elaborare comunque {scelta[1]} "
+                                  f"indicare --partizione {scelta[1]}")
+                        scelta = None
+                    if scelta:
+                        caso.imposta("partizione_principale", scelta[1])
                     caso.db.execute("COMMIT")
                 except BaseException:
                     caso.db.execute("ROLLBACK")

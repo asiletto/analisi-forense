@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON.
+"""Controlla che ci sia ciò che serve: The Sleuth Kit (con supporto E01), uv, SQLite con FTS5 e JSON; e gli strumenti facoltativi dichiarati (Volatility 3, qemu-img, cryptsetup).
 
     uv run verifica-ambiente.py [--json]
 
@@ -27,6 +27,10 @@ ISTRUZIONI = {
     "Windows": "Windows: scaricare i binari da https://www.sleuthkit.org/sleuthkit/download.php e aggiungerli al PATH",
 }
 UV = "uv:      https://docs.astral.sh/uv/getting-started/installation/"
+STRUMENTI_FACOLTATIVI = (
+    ("qemu-img", "QCOW2/VDI in raw", "brew install qemu | apt install qemu-utils; serve solo per i dischi QCOW2/VDI"),
+    ("cryptsetup", "LUKS", "solo Linux (apt install cryptsetup), con privilegi di root; serve solo per i volumi LUKS"),
+)
 
 
 def _uscita(argomenti: list[str]) -> str:
@@ -71,6 +75,13 @@ def controlla() -> dict:
         voce("SQLite JSON", False, f"assente ({e})")
     sq = shutil.which("sqlite3")
     voce("sqlite3 (comando)", sq is not None, sq or "assente: serve solo per interrogare caso.db a mano", indispensabile=False)
+    # strumenti facoltativi dichiarati (lib/CONTRATTO-PARSER.md § 6): servono solo a certe evidenze
+    voce("Volatility 3 (RAM)", uv is not None,
+         "installato da uv al primo lancio del parser memoria (dipendenza PEP 723); servono i simboli: vedi "
+         "skill artefatti-memoria" if uv else "serve uv", indispensabile=False)
+    for nome, uso, come in STRUMENTI_FACOLTATIVI:
+        p = shutil.which(nome)
+        voce(f"{nome} ({uso})", p is not None, p or f"assente: {come}", indispensabile=False)
     return esito
 
 

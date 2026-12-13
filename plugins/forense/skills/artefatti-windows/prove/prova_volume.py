@@ -177,6 +177,32 @@ class ProvaElabora(unittest.TestCase):
         self.assertEqual(h["Total Clusters"], 100)          # 101 - 2 + 1
         self.assertEqual(h["Free Clusters"], 10)            # 40 // 4
 
+    def test_fat_etichette_vuote(self):
+        # uscita reale di fsstat (TSK 4.12) su un FAT16 senza etichette: la riga vuota non deve
+        # "rubare" la riga dopo (prima risultava Volume Name = "File System Type Label: FAT16")
+        testo = ("File System Type: FAT16\n"
+                 "\n"
+                 "OEM Name: MSDOS5.0\n"
+                 "Volume ID: 0xa0b1c2d3\n"
+                 "Volume Label (Boot Sector):\n"
+                 "Volume Label (Root Directory):\n"
+                 "File System Type Label: FAT16   \n"
+                 "Cluster Size: 2048\n")
+
+        class _R:
+            returncode = 0
+            stdout = testo.encode()
+            stderr = b""
+
+        es = _FakeEs()
+        caso = _FakeCaso([_riga(sigla="P1", file_system="FAT16", byte_settore=512)])
+        with mock.patch.object(vol.immagine, "Immagine", _fake_immagine({})), \
+                mock.patch.object(vol.subprocess, "run", lambda *a, **k: _R()):
+            vol.elabora(caso, es, ["$MFT"], None)
+        self.assertEqual(es.errori, [])
+        self.assertIsNone(es.hits[0]["Volume Name"])
+        self.assertEqual(es.hits[0]["Volume Serial Number"], "A0B1C2D3")
+
     def test_senza_file_system(self):
         es = _FakeEs()
         caso = _FakeCaso([_riga(sigla="P3", file_system=None, settore_inizio=100, n_settori=50)])

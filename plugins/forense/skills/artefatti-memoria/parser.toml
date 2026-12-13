@@ -1,0 +1,15 @@
+# Registro dei parser della skill artefatti-memoria (dump di RAM Windows e Linux).
+#
+# Stesso contratto degli altri parser (lib/CONTRATTO-PARSER.md). Il parser è `attivo = false`:
+# l'orchestratore dei dischi non lo lancia mai (un dump di RAM non sta in un'immagine di disco);
+# si lancia a mano con --ingresso DUMP, anche su un caso che contiene già il disco della stessa macchina.
+# Strumento esterno dichiarato: Volatility 3 (dipendenza PEP 723 dello script, installata da uv).
+
+[[parser]]
+nome = "memoria"
+script = "scripts/memoria.py"
+descrizione = "Dump di RAM Windows e Linux con Volatility 3: sistema, processi, rete, servizi, malfind, bash"
+ingresso = ["*.mem", "*.raw", "*.vmem", "*.lime", "*.elf", "*.dmp", "*.bin", "*.img"]
+attivo = false
+tipi = ["Memoria - Sistema", "Memoria - Processi", "Memoria - Connessioni di rete", "Memoria - Servizi",
+        "Memoria - Regioni malfind", "Memoria - Comandi bash"]

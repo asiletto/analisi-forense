@@ -27,21 +27,23 @@ uv run S/elabora.py --caso CASO --immagine DISCO.raw --fuso Europe/Rome [--parti
 
 `elabora.py` esegue tutte le fasi nell'ordine (crea-caso, enumera, estrai-sistema, copie-shadow, parser, deduplica, indice) e stampa una tabella con esito, durata, hit ed errori. È **ripetibile**: rilanciato, salta ciò che è già fatto. Su un disco grande lancialo in background e rilancialo se viene interrotto.
 
-- **Partizione.** Un disco Linux ha spesso una piccola partizione EFI FAT e la radice ext4. Elabora quella ext4: se non è la principale, passala con `--partizione` (le sigle le elenca `mmls`/il riepilogo di `crea-caso.py`, es. `P2`). `copie-shadow` non serve su Linux: si può saltare con `--salta copie-shadow`.
+- **Partizione.** Un disco Linux ha spesso una piccola partizione EFI FAT, a volte una `/boot` ext4 piccola, e la radice ext4. Senza partizioni NTFS `crea-caso` sceglie da solo come principale la **ext più grande** (la radice, per esempio `cloudimg-rootfs` dei server cloud); se ce n'è una sola (volume nudo) sceglie quella. Per elaborarne un'altra (per esempio la `/boot`) passala con `--partizione` (le sigle le elenca il riepilogo di `crea-caso.py`, es. `P1`). `copie-shadow` non serve su Linux: si può saltare con `--salta copie-shadow`.
 - **Fuso.** Molte fonti Linux sono in **ora locale senza fuso scritto**: i log `dpkg.log`/`apt`, la `DeletionDate` del cestino, i log di testo. Passa `--fuso` (nome IANA, es. `Europe/Rome`) perché vengano convertiti in UTC e marcati; il fuso della macchina si legge da `etc/timezone` o dalla destinazione del collegamento `etc/localtime`. Il journal di systemd e gli `wtmp/btmp` sono già in UTC. Se il fuso è ignoto, le date locali restano come testo, fuori dalla timeline, con un avviso.
 
 ## File system non ext (XFS, Btrfs, LVM, LUKS, cifrati)
 
-The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). Per gli altri, in questa versione, **convertire prima** in un raw del file system leggibile, in sola lettura, e poi elaborare quel raw:
+The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). Per gli altri, in questa versione, **convertire prima** in un raw del file system leggibile, in sola lettura, e poi elaborare quel raw.
+
+`crea-caso` riconosce dalla firma i formati da preparare (QCOW2, VDI, LUKS, BitLocker, LVM2), anche senza estensione: per esempio lo snapshot di un server cloud è spesso un QCOW2 chiamato `…-snapshot`, che TSK leggerebbe come "raw" **senza dare errori** (nessuna partizione, nessun file system). Se lo è l'intera immagine si ferma e dice come prepararla; se lo è una partizione la elenca con la nota `[FORMATO: da preparare]` e un avviso, e non la sceglie mai come principale (se è il volume più grande, per esempio un C: cifrato accanto a un ripristino in chiaro, non sceglie nessuna principale: decidi tu).
 
 - **LVM**: attivare i volumi in sola lettura e acquisire il volume logico (`losetup -r`, `vgchange -an`/monte in ro, `dd`/`qemu-img`); poi elaborare il raw del volume.
 - **LUKS**: aprire in sola lettura con la passphrase/chiave fornita (`cryptsetup open --readonly`) e acquisire in un raw il dispositivo mappato.
 - **XFS, Btrfs**: montare in sola lettura (`mount -o ro,norecovery`) e acquisire, oppure usare strumenti dedicati al file system; TSK non li enumera.
-- **QCOW2/VDI/VHDX**: convertire in raw con `qemu-img convert` (non fidarsi di convertitori che falliscono in silenzio sui QCOW2 compressi).
+- **QCOW2/VDI**: convertire in raw con `qemu-img convert -O raw` (non fidarsi di convertitori che falliscono in silenzio sui QCOW2 compressi) e controllare con `qemu-img compare` che il raw sia identico. VMDK, VHD e VHDX invece si leggono direttamente.
 
 Dichiarare sempre nel report la conversione fatta e verificare l'hash prima e dopo. Il supporto nativo a questi formati è un'estensione futura.
 
-Un raw ricavato così (volume decifrato o convertito) è di solito un **filesystem nudo**, senza tabella delle partizioni: `mmls` non trova nulla e l'orchestratore non lo sceglie da solo. Elaboralo indicando `--partizione P1` (`enumera` altrimenti avvisa «nessuna partizione principale registrata: indicare --partizione»).
+Un raw ricavato così è un disco con la sua tabella delle partizioni (conversione di un QCOW2) oppure un **file system nudo** (volume decifrato o logico): in entrambi i casi `crea-caso` sceglie da solo la partizione principale secondo la regola sopra.
 
 ## Gli artefatti Linux prodotti
 
@@ -65,7 +67,7 @@ Su Linux i collegamenti simbolici sono ovunque (`etc/localtime`, `resolv.conf`, 
 
 ## Limiti noti (da dichiarare nel report)
 
-- Solo ext2/3/4 (TSK); XFS/Btrfs/LVM/LUKS/cifrati vanno convertiti prima.
+- Solo ext2/3/4 (TSK); XFS/Btrfs/LVM/LUKS/cifrati vanno convertiti prima (QCOW2, VDI, LUKS, BitLocker e LVM2 vengono riconosciuti e segnalati; XFS e Btrfs no: risultano partizioni senza file system).
 - `pacchetti-linux`: solo Debian/Ubuntu (dpkg/apt); RPM/dnf non ancora gestiti; rotazioni `.gz` dei log non lette.
 - `journal-systemd`: i payload compressi con ZSTD non vengono decodificati (di norma solo i messaggi lunghi); i sigilli FSS non sono verificati.
 - `accessi-linux`: `faillog`/`tallylog` e i contatori di pam non gestiti.

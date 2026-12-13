@@ -1,11 +1,22 @@
 {
   "name": "forense",
   "version": "0.1.0",
-  "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows o Linux in un database SQLite del caso (file system, artefatti, timeline) e lo interroga. In italiano.",
+  "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows o Linux e i dump di RAM in un database SQLite del caso (file system, artefatti, memoria, timeline) e lo interroga. In italiano.",
   "author": {
     "name": "Alessandro Siletto"
   },
   "license": "MIT",
-  "keywords": ["forense", "dfir", "windows", "linux", "sleuthkit", "timeline", "sqlite", "italiano"],
+  "keywords": [
+    "forense",
+    "dfir",
+    "windows",
+    "linux",
+    "sleuthkit",
+    "timeline",
+    "sqlite",
+    "italiano",
+    "ram",
+    "volatility"
+  ],
   "repository": "https://github.com/asiletto/analisi-forense"
 }

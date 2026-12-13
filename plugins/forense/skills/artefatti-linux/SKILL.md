@@ -20,22 +20,19 @@ I **nomi dei tipi seguono la nomenclatura consolidata del settore forense** dove
 
 ## Parser disponibili
 
-| Parser | Tipi prodotti (nome consolidato dove esiste) | Fonte in Linux | Stato |
-|---|---|---|---|
-| `account-linux` | User Accounts; Gruppi locali Linux (nostro) | `etc/{passwd,group,shadow,gshadow,sudoers}`, `etc/sudoers.d/*` | pronto |
+Tutti pronti, con prova sintetica e collaudo su un disco reale (Debian 12).
 
-## In sviluppo (prossimi parser)
-
-Pianificati, stesso contratto, con collaudo su immagine reale. Tra parentesi il nome consolidato del tipo:
-
-- `storia-shell` (**Bash History**) — `~/.bash_history`, `.zsh_history`, `.python_history`: un hit per comando.
-- `log-autenticazione` (**System Logs**, **SSH Activity**) — `auth.log`/`secure` (testo) e `wtmp`/`btmp`/`lastlog` (binari utmp): accessi, sudo, ssh, sessioni.
-- `journal-systemd` (nostro: "Journal di systemd") — `var/log/journal/**/*.journal` (formato binario nativo): voci del journal. Nessun nome di tipo consolidato; è l'unica fonte di log sulle cloud image senza rsyslog.
-- `cron` (**Scheduled Tasks**) — `etc/crontab`, `etc/cron.d/*`, `var/spool/cron/**`, timer systemd: lavori pianificati.
-- `persistenza` (**Startup Items**, **SSH Activity**) — unit systemd (`etc/systemd/system/**`, `lib/systemd/system/**`), `rc.local`, `ld.so.preload`, `authorized_keys`, autostart: meccanismi di avvio.
-- `pacchetti` (nostro: "Pacchetti installati") — `var/log/dpkg.log`, `var/log/apt/history.log`, `var/lib/dpkg/status`: pacchetti installati/rimossi con data.
-- `rete-sistema` (**Network Interfaces**, **OS Information**) — `etc/hostname`, `etc/hosts`, `etc/os-release`, `etc/machine-id`, netplan/interfaces.
-- `recenti-cestino` (**Recent Files**, **Trash**) — `~/.local/share/recently-used.xbel`, `~/.local/share/Trash/**`.
+| Parser | Tipi prodotti (nome consolidato dove esiste) | Fonte in Linux |
+|---|---|---|
+| `account-linux` | User Accounts; Gruppi locali Linux (nostro) | `etc/{passwd,group,shadow,gshadow,sudoers}`, `etc/sudoers.d/*` |
+| `journal-systemd` | Journal di systemd (nostro) | `var/log/journal/**/*.journal`, `run/log/journal/**` (formato binario nativo; unica fonte di log sulle cloud image senza rsyslog) |
+| `storia-shell` | Bash History; Cronologia shell (nostro: zsh, sh, ash, python, node, mysql…) | `home/*/.bash_history`, `root/.bash_history` e simili: un hit per comando |
+| `accessi-linux` | Accessi al sistema (nostro) | `var/log/wtmp`, `btmp`, `utmp`, `lastlog` (binari utmp, già UTC) |
+| `cron-linux` | Scheduled Tasks; Politica cron (nostro) | `etc/crontab`, `etc/cron.d/*`, `var/spool/cron/**`, `cron.allow/deny` |
+| `persistenza-linux` | Startup Items | unit e timer systemd (sistema e utente), `*.wants`, autostart `.desktop`, `rc.local`, `ld.so.preload`, `authorized_keys` |
+| `pacchetti-linux` | Installed Programs; Attività pacchetti (nostro) | `var/lib/dpkg/status`, `var/log/dpkg.log`, `var/log/apt/history.log` (ora locale: serve il fuso) |
+| `rete-sistema` | OS Information; Network Interfaces | `etc/os-release` (o la sua copia in `usr/lib`), `hostname`, `machine-id`, `hosts`, `resolv.conf`, interfaces/netplan |
+| `recenti-cestino` | Trash; Recent Files | `.local/share/Trash/info/*.trashinfo`, `recently-used.xbel` |
 
 ## Riuso dei parser di formato
 

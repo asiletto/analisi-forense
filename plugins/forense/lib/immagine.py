@@ -153,6 +153,36 @@ def tipo_da_firma(testa: bytes) -> str | None:
     return None
 
 
+# Contenitori e volumi che Sleuth Kit non decodifica, o legge in modo fuorviante (un QCOW2 senza
+# estensione passa per "raw" senza errori; il volume di scoperta FAT di BitLocker To Go si elenca
+# ma non contiene i dati). Vanno convertiti, decifrati o attivati prima di elaborare.
+_GUID_BITLOCKER_TO_GO = bytes.fromhex("3bd66749292ed84a8399f6a339e3d001")   # {4967d63b-2e29-4ad8-8399-f6a339e3d001}
+DA_PREPARARE = {
+    "QCOW2": "convertirla prima in raw, per esempio con `qemu-img convert -O raw`",
+    "VDI": "convertirla prima in raw, per esempio con `qemu-img convert -O raw`",
+    "LUKS": "aprirla prima in sola lettura con la passphrase o la chiave (per esempio `cryptsetup open --readonly`) "
+            "e acquisire il raw del volume decifrato",
+    "BitLocker": "sbloccarla prima con la password o la chiave di ripristino (per esempio con libbde o dislocker) "
+                 "e acquisire il raw del volume decifrato",
+    "LVM2": "attivare prima i volumi logici in sola lettura e acquisire il raw del volume logico",
+}
+
+
+def formato_da_firma(testa: bytes) -> str | None:
+    """Dai primi 1024 byte di un'immagine o di un volume: il formato da preparare (chiave di DA_PREPARARE) o None."""
+    if testa[:4] == b"QFI\xfb":
+        return "QCOW2"
+    if b"VirtualBox Disk Image" in testa[:64]:
+        return "VDI"
+    if testa[:6] == b"LUKS\xba\xbe":
+        return "LUKS"
+    if testa[3:11] == b"-FVE-FS-" or testa[424:440] == _GUID_BITLOCKER_TO_GO:
+        return "BitLocker"
+    if testa[512:520] == b"LABELONE" and testa[536:540] == b"LVM2":
+        return "LVM2"
+    return None
+
+
 def entropia(dati: bytes) -> float | None:
     """Entropia di Shannon in bit per byte (0-8)."""
     if not dati:
@@ -456,7 +486,7 @@ class Immagine:
                 k, v = k.strip(), v.strip()
                 if k == "Image Type":
                     info["tipo"] = v
-                elif k == "Size of data in bytes":
+                elif k in ("Size of data in bytes", "Size in bytes"):   # contenitori / raw
                     info["dimensione"] = v
                 elif k == "Sector size":
                     info["byte_settore"] = v
@@ -485,6 +515,17 @@ class Immagine:
             parti.append(Partizione(f"P{len(parti) + 1}", int(m.group(2)), int(m.group(4)), byte_settore, m.group(5).strip()))
         return parti
 
+    def formato_volume(self, settore: int = 0, byte_settore: int = 512) -> str | None:
+        """Formato da preparare prima (QCOW2, VDI, LUKS, BitLocker, LVM2) del volume che parte da `settore`,
+        riconosciuto dalla firma nei primi 1024 byte (letti con img_cat); None se nessuno o illeggibile."""
+        ultimo = settore + max(1, 1024 // byte_settore) - 1
+        inizio = ["-s", str(settore)] if settore else []      # img_cat rifiuta "-s 0" (TSK 4.12): si omette
+        try:
+            dati = _esegui(["img_cat", *inizio, "-e", str(ultimo), self._img], dati=True, tempo_max=120)
+        except ErroreImmagine:
+            return None
+        return formato_da_firma(bytes(dati))
+
     def file_system(self, settore: int) -> dict[str, str] | None:
         """Tipo, etichetta, seriale e dimensione del cluster (da fsstat); None se il file system non è riconosciuto."""
         try:
@@ -492,12 +533,12 @@ class Immagine:
         except ErroreImmagine:
             return None
         fs: dict[str, str] = {}
-        for chiave, modello in (("file_system", r"^File System Type:\s*(.+)$"), ("seriale", r"^Volume Serial Number:\s*(\S+)"),
-                                ("seriale", r"^Volume ID:\s*(\S+)"), ("etichetta", r"^Volume Name:\s*(.*)$"),
-                                ("etichetta", r"^Volume Label \(Boot Sector\):\s*(.*)$"),
-                                ("byte_cluster", r"^Cluster Size:\s*(\d+)"), ("byte_settore", r"^Sector Size:\s*(\d+)")):
+        for chiave, modello in (("file_system", r"^File System Type:[ \t]*(.+)$"), ("seriale", r"^Volume Serial Number:[ \t]*(\S+)"),
+                                ("seriale", r"^Volume ID:[ \t]*(\S+)"), ("etichetta", r"^Volume Name:[ \t]*(.*)$"),
+                                ("etichetta", r"^Volume Label \(Boot Sector\):[ \t]*(.*)$"),
+                                ("byte_cluster", r"^Cluster Size:[ \t]*(\d+)"), ("byte_settore", r"^Sector Size:[ \t]*(\d+)")):
             m = re.search(modello, testo, re.MULTILINE)
-            if m and chiave not in fs:
+            if m and m.group(1).strip() and chiave not in fs:     # un valore vuoto lascia spazio all'alternativa
                 fs[chiave] = m.group(1).strip()
         return fs or None
 
