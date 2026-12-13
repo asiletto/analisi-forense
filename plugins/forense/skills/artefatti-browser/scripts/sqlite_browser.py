@@ -269,11 +269,11 @@ def leggi_history(db: Database, es, sid):
         for r in db.con.execute("SELECT id, source FROM visit_source"):
             sorgenti[r["id"]] = r["source"]
     cols_v = db.colonne("visits")
-    ext = "external_referrer_url" if "external_referrer_url" in cols_v else "NULL"
-    dur = "visit_duration" if "visit_duration" in cols_v else "0"
+    ext = "v.external_referrer_url" if "external_referrer_url" in cols_v else "NULL"
+    dur = "v.visit_duration" if "visit_duration" in cols_v else "0"
     for r in db.con.execute(
             f"SELECT v.id AS vid, v.url AS uid, v.visit_time, v.from_visit, v.transition, {dur} AS dur, "
-            f"v.{ext} AS extref, u.url AS url, u.typed_count FROM visits v JOIN urls u ON u.id = v.url"):
+            f"{ext} AS extref, u.url AS url, u.typed_count FROM visits v JOIN urls u ON u.id = v.url"):
         src = sorgenti.get(r["vid"])
         yield ("visits", {"URL": r["url"], "Date Visited" + UTC: _w(r["visit_time"]),
                           "Typed Count": r["typed_count"], "Transition Type": transizione_testo(r["transition"]),
@@ -386,6 +386,8 @@ def leggi_favicons(db: Database, es, sid):
 
 
 def leggi_top_sites(db: Database, es, sid):
+    if "top_sites" not in db.tabelle():
+        return                                            # schema vecchio (tabella thumbnails) o file senza Top Sites
     for r in db.con.execute("SELECT url, url_rank, title FROM top_sites"):
         yield ("top_sites", {"URL": r["url"], "Title": r["title"], "Rank": r["url_rank"]},
                "tabella_riga", f"top_sites(url_rank: {r['url_rank']})", r["url_rank"])

@@ -429,8 +429,14 @@ def elabora_notifiche(caso, es, tipo, percorso: Path, sid):
             gestori = {r["RecordId"]: r["PrimaryId"] for r in con.execute("SELECT RecordId, PrimaryId FROM NotificationHandler")}
         except sqlite3.Error as e:
             es.avviso(f"tabella NotificationHandler non letta: {e}", sorgente_id=sid, dove=percorso.name)
-        for r in con.execute('SELECT "Order", Id, HandlerId, ActivityId, Type, Payload, Tag, "Group", ExpiryTime, ArrivalTime, '
-                             'DataVersion, PayloadType, BootId, ExpiresOnReboot FROM Notification ORDER BY "Order"'):
+        presenti = {row[1] for row in con.execute("PRAGMA table_info(Notification)")}
+        # colonne nell'ordine atteso da valori_notifica; quelle assenti in questa versione di schema diventano NULL
+        attese = [("Order", '"Order"'), ("Id", "Id"), ("HandlerId", "HandlerId"), ("ActivityId", "ActivityId"),
+                  ("Type", "Type"), ("Payload", "Payload"), ("Tag", "Tag"), ("Group", '"Group"'),
+                  ("ExpiryTime", "ExpiryTime"), ("ArrivalTime", "ArrivalTime"), ("DataVersion", "DataVersion"),
+                  ("PayloadType", "PayloadType"), ("BootId", "BootId"), ("ExpiresOnReboot", "ExpiresOnReboot")]
+        sel = ", ".join(espr if nome in presenti else f"NULL AS {nome}" for nome, espr in attese)
+        for r in con.execute(f'SELECT {sel} FROM Notification ORDER BY "Order"'):
             try:
                 valori = list(r)
                 if valori[4] != "toast" or not valori[5]:

@@ -208,6 +208,37 @@ def prova_addresses_e_nap(td: Path) -> None:
     assert "Chrome Network Action Predictor" not in riep2["hit_per_tipo"], riep2
 
 
+def prova_history_schema_minimo(td: Path) -> None:
+    """History con 'visits' senza external_referrer_url ne' visit_duration (schema Chrome vecchio): i rami
+    che sostituiscono quelle colonne con NULL/0 non devono rompere la SQL (il prefisso v. andava solo sulle
+    colonne vere). Piu' un file 'Top Sites' senza la tabella top_sites: il parser lo salta senza errore."""
+    base = td / "minimo"
+    d = _profilo(base)
+    c = sqlite3.connect(d / "History")
+    c.execute("CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, visit_count INTEGER, "
+              "typed_count INTEGER, last_visit_time INTEGER)")                     # niente 'hidden'
+    c.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, "
+              "transition INTEGER)")                                               # niente external_referrer_url/visit_duration
+    c.execute("INSERT INTO urls VALUES (1,'http://esempio.org/m','M',1,1,?)", (S.webkit(S.D(5)),))
+    c.execute("INSERT INTO visits VALUES (10,1,?,0,1)", (S.webkit(S.D(5)),))
+    c.commit()
+    c.close()
+    # Top Sites di uno schema vecchio: tabella 'thumbnails', nessuna 'top_sites'
+    t = sqlite3.connect(d / "Top Sites")
+    t.execute("CREATE TABLE thumbnails(url LONGVARCHAR PRIMARY KEY, title LONGVARCHAR)")
+    t.execute("INSERT INTO thumbnails VALUES ('http://esempio.org/','Esempio')")
+    t.commit()
+    t.close()
+
+    caso_dir = base / "caso"
+    casodb.apri(caso_dir, crea=True).chiudi()
+    rc, riep = lancia(caso_dir, base)
+    assert rc == 0, f"schema minimo: codice {rc}"
+    assert riep["n_errori"] == 0, f"schema minimo non doveva dare errori: {riep}"
+    assert riep["hit_per_tipo"].get("Chrome Web Visits") == 1, riep["hit_per_tipo"]
+    assert "Chrome Top Sites" not in riep["hit_per_tipo"], riep["hit_per_tipo"]
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
@@ -287,6 +318,7 @@ def main() -> int:
         prova_transizioni(td)
         prova_cifratura_cookie(td)
         prova_addresses_e_nap(td)
+        prova_history_schema_minimo(td)
     print("OK prova_sqlite_browser")
     return 0
 

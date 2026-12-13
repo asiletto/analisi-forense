@@ -343,6 +343,33 @@ class ProvaFunzioniPure(unittest.TestCase):
             self.assertNotIn("Applicazione", notifiche[0])   # senza NotificationHandler non c'e' il gestore
             caso.chiudi()
 
+    def test_notifiche_senza_payloadtype(self):
+        """wpndatabase di uno schema piu' vecchio: la tabella Notification non ha la colonna PayloadType.
+        Il parser deve costruire la SELECT tollerando la colonna assente (NULL) e leggere comunque le notifiche."""
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            caso = casodb.apri(d / "caso", crea=True)
+            p = d / "wpndatabase.db"
+            con = sqlite3.connect(p)
+            con.execute("CREATE TABLE NotificationHandler(RecordId INTEGER PRIMARY KEY, PrimaryId TEXT)")
+            con.execute("INSERT INTO NotificationHandler VALUES (7, 'App.Esempio')")
+            # niente PayloadType, niente BootId/ExpiresOnReboot: 11 colonne
+            con.execute('CREATE TABLE Notification("Order" INTEGER PRIMARY KEY, Id INTEGER, HandlerId INTEGER, '
+                        'ActivityId BLOB, Type TEXT, Payload BLOB, Tag TEXT, "Group" TEXT, ExpiryTime INTEGER, '
+                        'ArrivalTime INTEGER, DataVersion INTEGER)')
+            con.execute('INSERT INTO Notification VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                        (1, 100, 7, bytes(range(16)), "toast", TOAST_OK, None, None, None, FT_2020, 1))
+            con.commit()
+            con.close()
+            sid = caso.sorgente_da_file(p)
+            tipo = caso.definisci_tipo("Windows Notification Center", "Operating System", aps.CAMPI_NOTIFICHE, parser="app-sistema")
+            with caso.inizia_esecuzione(parser="app-sistema", versione="t", ambito="prova") as es:
+                aps.elabora_notifiche(caso, es, tipo, p, sid)
+            notifiche = nc.hit_di(caso, "Windows Notification Center")
+            self.assertEqual(len(notifiche), 1)
+            self.assertEqual(notifiche[0].get("Applicazione"), "App.Esempio")
+            caso.chiudi()
+
     def test_interpreta_toast(self):
         r = aps.interpreta_toast(TOAST_OK)
         self.assertEqual(r["testi"][0], "Titolo")
