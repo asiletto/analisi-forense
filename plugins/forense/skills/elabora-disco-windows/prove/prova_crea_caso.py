@@ -243,6 +243,26 @@ class ProvaCreaCaso(unittest.TestCase):
         self.assertIsNone(caso.leggi("immagine"))                         # nulla registrato a metà
         caso.chiudi()
 
+    def test_volume_nudo_luks2_indica_cryptsetup(self):
+        FakeImmagine.formato_per_settore = {0: "LUKS2"}
+        codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertNotEqual(codice, 0)
+        self.assertIn("cryptsetup open --readonly", err)
+        self.assertNotIn("prepara-immagine.py --immagine", err)          # lo script non legge LUKS2: niente comando inutile
+        self.assertFalse(self.caso.exists())
+
+    def test_partizione_luks2_avviso_con_cryptsetup(self):
+        FakeImmagine.partizioni_finte = [immagine.Partizione("P1", 2048, 90000, 512, "Linux (0x83)"),
+                                         immagine.Partizione("P2", 100000, 1000, 512, "Linux (0x83)")]
+        FakeImmagine.fs_per_settore = {2048: {"tipo": "ext4"}, 100000: None}
+        FakeImmagine.formato_per_settore = {100000: "LUKS2"}
+        codice, _, _ = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])
+        self.assertEqual(codice, 0)
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        avvisi = [r[0] for r in caso.db.execute("SELECT messaggio FROM errore WHERE livello = 'avviso'")]
+        caso.chiudi()
+        self.assertTrue(any("P2: volume LUKS2" in a and "cryptsetup open --readonly" in a for a in avvisi), avvisi)
+
     def test_volume_nudo_luks_si_ferma(self):
         FakeImmagine.formato_per_settore = {0: "LUKS"}
         codice, _, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img())])

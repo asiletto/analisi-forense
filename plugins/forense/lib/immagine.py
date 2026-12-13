@@ -29,7 +29,7 @@ from typing import Iterator
 
 import tempo
 
-STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls")
+STRUMENTI_RICHIESTI = ("mmls", "fsstat", "fls", "icat", "istat", "img_stat", "img_cat", "blkls", "fiwalk")
 _BLOCCO = 1 << 20
 _AMBIENTE = dict(os.environ, TZ="UTC", LC_ALL="C")
 
@@ -162,6 +162,9 @@ DA_PREPARARE = {
     "VDI": "convertirla prima in raw, per esempio con `qemu-img convert -O raw`",
     "LUKS": "aprirla prima in sola lettura con la passphrase o la chiave (per esempio `cryptsetup open --readonly`) "
             "e acquisire il raw del volume decifrato",
+    "LUKS2": "aprirla in sola lettura in un Linux isolato con `cryptsetup open --readonly` e la passphrase, "
+             "acquisire con `dd` il raw del volume decifrato e poi elaborare quel raw (la libreria libluksde "
+             "usata da prepara-immagine.py legge solo LUKS1)",
     "BitLocker": "sbloccarla prima con la password o la chiave di ripristino (per esempio con libbde o dislocker) "
                  "e acquisire il raw del volume decifrato",
     "LVM2": "attivare prima i volumi logici in sola lettura e acquisire il raw del volume logico",
@@ -175,7 +178,7 @@ def formato_da_firma(testa: bytes) -> str | None:
     if b"VirtualBox Disk Image" in testa[:64]:
         return "VDI"
     if testa[:6] == b"LUKS\xba\xbe":
-        return "LUKS"
+        return "LUKS2" if testa[6:8] == b"\x00\x02" else "LUKS"
     if testa[3:11] == b"-FVE-FS-" or testa[424:440] == _GUID_BITLOCKER_TO_GO:
         return "BitLocker"
     if testa[512:520] == b"LABELONE" and testa[536:540] == b"LVM2":

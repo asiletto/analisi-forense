@@ -7,7 +7,7 @@
 #   "libvslvm-python",
 # ]
 # ///
-"""Prepara un contenitore o un volume che Sleuth Kit non legge (QCOW2, BitLocker, LUKS, LVM2, VDI) e ne scrive il raw.
+"""Prepara un contenitore o un volume che Sleuth Kit non legge (QCOW2, BitLocker, LUKS1, LVM2, VDI) e ne scrive il raw.
 
     uv run prepara-immagine.py --immagine IMMAGINE --uscita RAW [--formato auto|qcow2|bitlocker|luks|lvm2|vdi]
                                [--settore N] [--byte-settore 512] [--n-settori N]
@@ -24,6 +24,8 @@
   dello standard input, --var-password il contenuto di una variabile d'ambiente. Con --chiave-ripristino la
   stringa è la chiave di ripristino BitLocker (48 cifre a gruppi di 6). Non viene mai stampata né registrata.
 - --uscita non deve esistere: si scrive in USCITA.part e si rinomina alla fine; in caso d'errore il .part è tolto.
+- LUKS: solo LUKS1. LUKS2 (il predefinito di cryptsetup moderno) non è letto da libluksde: lo script si ferma
+  con un messaggio chiaro; per LUKS2 serve cryptsetup in un Linux isolato.
 - LVM2: un volume logico per volta (--volume-logico NOME); senza il nome, se i volumi sono più d'uno,
   lo script li elenca e si ferma.
 - Su stdout esce una riga JSON: formato, parametri, SHA-256 della sorgente (tutta, o della sola finestra
@@ -51,7 +53,7 @@ import immagine  # noqa: E402
 
 BLOCCO = 8 << 20
 FORMATI = ("qcow2", "bitlocker", "luks", "lvm2", "vdi")
-_CHIAVE_FORMATO = {"QCOW2": "qcow2", "BitLocker": "bitlocker", "LUKS": "luks", "LVM2": "lvm2", "VDI": "vdi"}
+_CHIAVE_FORMATO = {"QCOW2": "qcow2", "BitLocker": "bitlocker", "LUKS": "luks", "LUKS2": "luks", "LVM2": "lvm2", "VDI": "vdi"}
 _CHIAVE_RIPRISTINO = re.compile(r"\d{6}(-\d{6}){7}")
 
 
@@ -267,15 +269,27 @@ def apri_luks(f: Finestra, segreto: Segreto | None, args) -> tuple[Lettore, dict
     v = pyluksde.volume()
     if not segreto:
         raise ErrorePreparazione("LUKS: serve la passphrase (--file-password, --password-stdin o --var-password)")
+    f.seek(0)
+    testa = f.read(8)
+    f.seek(0)
+    versione = int.from_bytes(testa[6:8], "big") if len(testa) == 8 else 0
+    if versione == 2:
+        # provato su cryptsetup reale: libluksde (fino alla 20260902) legge solo LUKS1; su LUKS2 dà
+        # "invalid master key size", che sembrerebbe una passphrase errata ma non lo è
+        raise ErrorePreparazione(
+            "LUKS2: la libreria libluksde legge solo LUKS1 (provato con cryptsetup reale, anche con PBKDF2): "
+            "un volume LUKS2 non si può decifrare con questo script. Aprirlo in sola lettura in un Linux isolato "
+            "(`cryptsetup open --readonly`, vedi la skill analisi-forense, modello apri-luks-modello.sh) ed "
+            "estrarre il volume decifrato con `dd` dal mapping")
     try:
         v.set_password(segreto.valore())
         v.open_file_object(f)
     except Exception as e:
-        # libluksde apre e sblocca insieme: con la passphrase sbagliata o l'intestazione LUKS2 troncata
+        # libluksde apre e sblocca insieme: con la passphrase sbagliata o l'intestazione troncata
         # dà lo stesso errore, quindi il messaggio dice entrambe le cose
         raise ErrorePreparazione(
             "LUKS: non si apre: passphrase errata, oppure intestazione danneggiata o immagine troncata "
-            "(LUKS2 senza i metadati JSON completi): " + segreto.ripulisci(str(e).replace("\n", " "))) from None
+            "(immagine con l'intestazione LUKS1 incompleta): " + segreto.ripulisci(str(e).replace("\n", " "))) from None
     try:
         if v.is_locked():
             v.unlock()

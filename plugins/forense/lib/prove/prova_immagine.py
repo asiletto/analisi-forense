@@ -423,7 +423,8 @@ class ProvaMetodiImmagine(unittest.TestCase):
         settore = lambda pos, firma: bytes(pos) + firma + bytes(1024 - pos - len(firma))
         self.assertEqual(immagine.formato_da_firma(b"QFI\xfb\x00\x00\x00\x03" + bytes(1016)), "QCOW2")
         self.assertEqual(immagine.formato_da_firma(b"<<< Oracle VM VirtualBox Disk Image >>>\n" + bytes(984)), "VDI")
-        self.assertEqual(immagine.formato_da_firma(b"LUKS\xba\xbe\x00\x02" + bytes(1016)), "LUKS")
+        self.assertEqual(immagine.formato_da_firma(b"LUKS\xba\xbe\x00\x01" + bytes(1016)), "LUKS")
+        self.assertEqual(immagine.formato_da_firma(b"LUKS\xba\xbe\x00\x02" + bytes(1016)), "LUKS2")
         self.assertEqual(immagine.formato_da_firma(settore(3, b"-FVE-FS-")), "BitLocker")
         self.assertEqual(immagine.formato_da_firma(settore(424, bytes.fromhex("3bd66749292ed84a8399f6a339e3d001"))),
                          "BitLocker")                                     # BitLocker To Go (volume FAT di scoperta)
@@ -432,7 +433,7 @@ class ProvaMetodiImmagine(unittest.TestCase):
         self.assertIsNone(immagine.formato_da_firma(settore(3, b"NTFS    ")))
         self.assertIsNone(immagine.formato_da_firma(settore(510, b"\x55\xaa")))   # MBR qualunque
         self.assertIsNone(immagine.formato_da_firma(b""))
-        self.assertEqual(set(immagine.DA_PREPARARE), {"QCOW2", "VDI", "LUKS", "BitLocker", "LVM2"})
+        self.assertEqual(set(immagine.DA_PREPARARE), {"QCOW2", "VDI", "LUKS", "LUKS2", "BitLocker", "LVM2"})
 
     def test_formato_volume(self):
         chiamate = []

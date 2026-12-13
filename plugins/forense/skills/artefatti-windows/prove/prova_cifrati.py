@@ -10,7 +10,11 @@ Archivi e contenitori cifrati costruiti in codice (ZIP ZipCrypto e AES, 7z, RAR 
 cifrati), uno ZIP non cifrato e un file casuale in cartella di cache (che NON devono essere segnalati), un contenitore
 casuale senza firma (euristica, confidenza bassa), e file e cartelle di strumenti di cifratura della tabella.
 """
+import os
+import shutil
+import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import types
@@ -250,6 +254,339 @@ class ProvaStrumentiInstallati(unittest.TestCase):
         rilevati = {(h["Software"], h["Rilevato da"]) for h in self.tool}
         self.assertIn(("VeraCrypt", "programma installato"), rilevati)
         self.assertIn(("VeraCrypt", "nome di file"), rilevati)
+
+
+# ------------------------------------------------------------------ prescreening in una passata (fiwalk + img_cat)
+
+NS = "http://www.forensicswiki.org/wiki/Category:Digital_Forensics_XML"
+
+
+def _args_schermo(caso=None, **kw):
+    base = dict(limite_contenitore=64, senza_entropia=False, senza_strumenti=False, tabella_strumenti=[], caso=str(caso) if caso else None,
+                partizione="P1", ambito=None, riprendi=False, conta=False, senza_schermo=False, soglia_schermo=0, verifica_schermo=0,
+                dimensione_max=2 << 30, tutto_il_volume=True, appdata=False, senza_cancellati=False, con_cache=False, modello=[], escludi=[])
+    base.update(kw)
+    return types.SimpleNamespace(**base)
+
+
+def _oggetto(nome, inode, dim, runs, compresso=False):
+    r = "".join(f"<byte_run {a}/>" for a in runs)
+    return (f"<fileobject><parent_object><inode>2</inode></parent_object><filename>{nome}</filename><filesize>{dim}</filesize>"
+            f"{'<compressed>1</compressed>' if compresso else ''}<inode>{inode}</inode><byte_runs>{r}</byte_runs></fileobject>")
+
+
+def _dfxml(volumi: dict[int, list[str]], tronca=False) -> str:
+    corpo = "".join(f"<volume offset='{o}'><partition_offset>{o}</partition_offset>{''.join(oo)}</volume>" for o, oo in volumi.items())
+    t = f"<?xml version='1.0' encoding='UTF-8'?><dfxml xmlns='{NS}' version='1.0'>{corpo}</dfxml>"
+    return t[:-60] if tronca else t
+
+
+def _strumento(cartella: Path, nome: str, corpo: str) -> None:
+    f = cartella / nome
+    f.write_text(f"#!{sys.executable}\n{corpo}")
+    f.chmod(f.stat().st_mode | stat.S_IEXEC)
+
+
+class _ConStrumenti:
+    """Mette in testa al PATH una cartella con `fiwalk` e `img_cat` finti (dati sintetici, niente evidenze)."""
+
+    def __init__(self, xml: str | None, immagine: Path | None = None):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        if xml is not None:
+            (base / "uscita.xml").write_text(xml)
+            _strumento(base, "fiwalk", f"import sys\nsys.stdout.write(open({str(base / 'uscita.xml')!r}).read())\n")
+        if immagine is not None:
+            _strumento(base, "img_cat", "import sys\na = sys.argv\ns, e = int(a[a.index('-s') + 1]) if '-s' in a else 0, int(a[a.index('-e') + 1])\n"
+                       f"f = open({str(immagine)!r}, 'rb')\nf.seek(s * 512)\nsys.stdout.buffer.write(f.read((e - s + 1) * 512))\n")
+        self.base = base
+
+    def __enter__(self):
+        self.vecchio = os.environ["PATH"]
+        os.environ["PATH"] = str(self.base) + os.pathsep + self.vecchio
+        return self
+
+    def __exit__(self, *_):
+        os.environ["PATH"] = self.vecchio
+        self.tmp.cleanup()
+
+
+class ProvaSchermoFunzioni(unittest.TestCase):
+    """Le funzioni del prescreening, con elenchi di porzioni e immagini sintetici."""
+
+    def test_possibile(self):
+        a = _args()
+        for t in (b"PK\x03\x04", b"Rar!" + b"\0" * 8, b"%PDF-1.7", b"\0" * 100 + b"%PDF-", b"7z\xbc\xaf\x27\x1c", cifrati.fc.FIRMA_OLE,
+                  bytes.fromhex("03d9a29a67fb4bb5"), b"LUKS\xba\xbe\0\0", b"\xeb\x58\x90-FVE-FS-", b"Salted__" + b"\0" * 8,
+                  b"-----BEGIN PGP MESSAGE-----"):
+            self.assertTrue(cifrati.possibile(t, "dat", len(t), a), t[:12])
+        self.assertTrue(cifrati.possibile(bytes([0xC1]) + b"\0" * 8, "gpg", 9, a))                    # pacchetto PGP binario con estensione coerente
+        self.assertFalse(cifrati.possibile(b"MZ" + b"\0" * 100, "exe", 102, a))
+        self.assertFalse(cifrati.possibile(b"%PD", "txt", 3, a))
+        casuale = S.casuale(512 * 600)
+        self.assertTrue(cifrati.possibile(casuale, "dat", len(casuale), a))                          # euristica statistica
+        self.assertFalse(cifrati.possibile(casuale, "dat", len(casuale), _args(senza_entropia=True)))
+        self.assertFalse(cifrati.possibile(casuale, "jpg", len(casuale), a))                         # estensione di formato già codificato
+
+    def test_testa_richiesta(self):
+        a = _args()
+        self.assertEqual(cifrati.testa_richiesta("dat", 512 * 600, a), 1 << 20 if 512 * 600 > 1 << 20 else 512 * 600)
+        self.assertEqual(cifrati.testa_richiesta("dat", 5 << 20, a), 1 << 20)
+        self.assertEqual(cifrati.testa_richiesta("dat", 100000, a), 1024)
+        self.assertEqual(cifrati.testa_richiesta("dat", 500, a), 500)
+        self.assertEqual(cifrati.testa_richiesta("jpg", 5 << 20, a), 1024)
+
+    def test_dato_residente(self):
+        def record(dato: bytes, nonres=False, nome=0, usn=b"\x05\x00", attr=True):
+            r = bytearray(1024)
+            r[0:4] = b"FILE"
+            struct.pack_into("<HHH", r, 4, 0x30, 3, 0)
+            struct.pack_into("<H", r, 0x14, 0x38)
+            r[0x30:0x32] = usn
+            off = 0x38
+            if attr:
+                lung = 0x18 + len(dato)
+                struct.pack_into("<IIBBHHH", r, off, 0x10, 0x18 + 8, 0, 0, 0x18, 0, 0)               # un altro attributo, da saltare
+                off += 0x20
+                struct.pack_into("<II", r, off, 0x80, (lung + 7) // 8 * 8)
+                r[off + 8], r[off + 9] = int(nonres), nome
+                struct.pack_into("<IH", r, off + 0x10, len(dato), 0x18)
+                r[off + 0x18:off + 0x18 + len(dato)] = dato
+                off += (lung + 7) // 8 * 8
+            struct.pack_into("<I", r, off, 0xFFFFFFFF)
+            # correzioni di sequenza: gli ultimi due byte di ogni settore sono il numero di sequenza; gli originali stanno nell'array
+            r[0x32:0x34], r[0x34:0x36] = bytes(r[510:512]), bytes(r[1022:1024])
+            r[510:512], r[1022:1024] = usn, usn
+            return bytes(r)
+        dato = b"PK\x03\x04" + b"x" * 40
+        self.assertEqual(cifrati.dato_residente(record(dato), len(dato)), dato)
+        self.assertIsNone(cifrati.dato_residente(record(dato), len(dato) + 1))               # dimensione discorde
+        self.assertIsNone(cifrati.dato_residente(record(dato, nonres=True), len(dato)))        # non residente
+        self.assertIsNone(cifrati.dato_residente(record(dato, nome=4), len(dato)))             # solo flussi con nome
+        self.assertIsNone(cifrati.dato_residente(record(dato, attr=False), len(dato)))         # nessun $DATA
+        self.assertIsNone(cifrati.dato_residente(record(dato, usn=b"\x05\x00")[:511] + b"\x07" + record(dato)[512:], len(dato)))  # sequenza non coerente
+        self.assertIsNone(cifrati.dato_residente(b"BAAD" + b"\x00" * 1020, 1))
+        self.assertIsNone(cifrati.dato_residente(b"FILE", 1))
+        troppo = bytearray(record(dato))
+        struct.pack_into("<HH", troppo, 4, 0x30, 9)
+        self.assertIsNone(cifrati.dato_residente(bytes(troppo), len(dato)))
+        # la correzione è davvero applicata: il dato che attraversa il byte 510 e il byte 1022 ritorna quello originale
+        lungo = S.casuale(600, seme=11)
+        self.assertEqual(cifrati.dato_residente(record(lungo), 600), lungo)
+
+    def test_comando_img_cat(self):
+        self.assertEqual(cifrati.comando_img_cat("i", 0, 5)[-3:], ["-e", "5", "i"])
+        self.assertNotIn("-s", cifrati.comando_img_cat("i", 0, 5))
+        self.assertEqual(cifrati.comando_img_cat("i", 7, 9)[-5:], ["-s", "7", "-e", "9", "i"])
+
+    def test_dimensione_record(self):
+        def boot(v, ok=True):
+            b = bytearray(512)
+            b[3:11] = b"NTFS    " if ok else b"EXFAT   "
+            struct.pack_into("<HB", b, 0x0B, 512, 8)
+            struct.pack_into("<b", b, 0x40, v)
+            return bytes(b)
+        with tempfile.TemporaryDirectory() as d:
+            for v, atteso, ok in ((-10, 1024, True), (1, 4096, True), (-12, 4096, True), (-9, None, True), (-10, None, False)):
+                img = Path(d) / "img.bin"
+                img.write_bytes(b"\x00" * 512 + boot(v, ok))
+                with _ConStrumenti(None, img):
+                    self.assertEqual(cifrati.dimensione_record("img", 512), atteso, (v, ok))
+            with _ConStrumenti(None, Path(d) / "img.bin") as c:
+                os.environ["PATH"] = str(c.base / "vuoto")
+                self.assertIsNone(cifrati.dimensione_record("img", 512))                      # img_cat assente
+
+    def test_mappa_fiwalk(self):
+        r = "file_offset='0' fs_offset='4096' img_offset='1052672' len='3000'"
+        xml = _dfxml({
+            1048576: [_oggetto("a.bin", 10, 3000, [r]),
+                      _oggetto("a.bin:ads", 10, 5, ["file_offset='0' fs_offset='1' img_offset='2' len='5'"]),     # flusso alternativo: ignorato (NTFS)
+                      _oggetto("d.bin", 12, 100, ["file_offset='0' fs_offset='1' img_offset='2' len='100'"]),
+                      _oggetto("e.bin", 12, 100, ["file_offset='0' fs_offset='9' img_offset='9' len='100'"]),      # stesso inode, altre porzioni
+                      _oggetto("f.bin", 13, 100, [r], compresso=True),
+                      _oggetto("g.bin", 14, 100, ["file_offset='0' fs_offset='1' img_offset='2' uncompressed_len='100'"]),
+                      _oggetto("h.bin", 15, 8192, ["file_offset='0' fill='0' len='8192'"]),
+                      _oggetto("i.bin", 16, 50, ["file_offset='0' fs_offset='1' img_offset='5' len='50' type='resident'"]),
+                      _oggetto("l.bin", 17, 50, ["file_offset='0' fs_offset='1' img_offset='5' len='50' type='altro'"]),
+                      _oggetto("m.bin", 18, "xx", [r]),
+                      _oggetto("n.bin", 99, 10, [r]),                                                              # inode non richiesto
+                      "<fileobject><filename>senza inode</filename></fileobject>"],
+            5000000: [_oggetto("altro_volume.bin", 10, 3000, [r])]})
+        with _ConStrumenti(xml):
+            m = cifrati.mappa_fiwalk("immagine", 1048576, True, {10, 11, 12, 13, 14, 15, 16, 17, 18})
+            nt = cifrati.mappa_fiwalk("immagine", 1048576, False, {10})
+        self.assertEqual(m[10], (3000, False, ((0, 3000, 1052672, None, False, False),)))
+        self.assertIsNone(m[12])
+        self.assertTrue(m[13][1])
+        self.assertTrue(m[14][2][0][5])
+        self.assertEqual(m[15][2][0][3], 0)
+        self.assertTrue(m[16][2][0][4])
+        self.assertTrue(m[17][2][0][5])
+        self.assertIsNone(m[18])
+        self.assertNotIn(11, m)
+        self.assertIn(10, nt)                                           # senza NTFS il nome con ':' non è un flusso alternativo
+        with _ConStrumenti(_dfxml({1048576: [_oggetto("a.bin", 10, 3000, [r])]}, tronca=True)):
+            self.assertIsInstance(cifrati.mappa_fiwalk("immagine", 1048576, True, {10}), dict)       # elenco troncato: nessuna eccezione
+        with _ConStrumenti(None) as c:
+            os.environ["PATH"] = str(c.base)                            # nessun fiwalk raggiungibile
+            self.assertEqual(cifrati.mappa_fiwalk("immagine", 0, True, {1}), {})
+
+    def test_pezzi_della_testa(self):
+        riga = {"sorgente_id": 1, "estensione": "dat", "dimensione": 3000}
+        a = _args()
+
+        def pezzi(voce, ntfs=True, offset=0, riga=riga):
+            return cifrati.pezzi_della_testa(riga, voce, offset, ntfs, a)
+        ok = (3000, False, ((0, 3000, 100000, None, False, False),))
+        t, p = pezzi(ok)
+        self.assertEqual((t.lungh, p), (1024, [(100000, 101024, 0)]))
+        self.assertIsNone(pezzi((3000, True, ok[2])))                                      # compresso
+        self.assertIsNone(pezzi((2999, False, ok[2])))                                     # dimensione discorde
+        self.assertIsNone(pezzi((3000, False, ((0, 3000, 1, None, False, True),))))        # porzione speciale
+        res = ((0, 400, 777, None, True, False),)
+        r400 = dict(riga, dimensione=400, voce=5)
+        self.assertIsNone(pezzi((400, False, res), ntfs=False, riga=r400))                    # residente fuori da NTFS
+        self.assertIsNone(pezzi((3000, False, ((500, 2500, 1, None, False, False),))))    # buco all'inizio
+        self.assertIsNone(pezzi((3000, False, ((0, 3000, None, None, False, False),))))    # senza posizione nell'immagine
+        self.assertIsNone(pezzi((3000, False, ((0, 600, 1, None, False, False),))))        # porzioni che non coprono la testa
+        # dato residente (NTFS): si legge il record MFT del file, non la posizione dichiarata da fiwalk
+        mft = (((0, 1 << 20, 50000, None, False, False),), 1024)
+        t, p = cifrati.pezzi_della_testa(r400, (400, False, res), 0, True, a, mft)
+        self.assertEqual((t.residente, t.tamp, t.lungh, t.mancano, p), (True, 1024, 400, 1, [(50000 + 5 * 1024, 50000 + 6 * 1024, 0)]))
+        self.assertIsNone(cifrati.pezzi_della_testa(r400, (400, False, res), 0, True, a, None))                  # record MFT sconosciuto
+        self.assertIsNone(cifrati.pezzi_della_testa(dict(r400, voce=5000), (400, False, res), 0, True, a, mft))  # oltre la $MFT
+        self.assertIsNone(cifrati.pezzi_della_testa(dict(r400, voce=None), (400, False, res), 0, True, a, mft))
+        self.assertIsNone(cifrati.pezzi_della_testa(r400, (400, False, res + res), 0, True, a, mft))             # più porzioni
+        self.assertIsNone(cifrati.pezzi_della_testa(r400, (400, False, ((0, 400, 777, None, True, True),)), 0, True, a, mft))
+        # due porzioni, la prima già coperta e una di riempimento
+        t, p = pezzi((3000, False, ((0, 100, 1000, None, False, False), (100, 600, 9999, None, False, False), (700, 2300, None, 0, False, False))))
+        self.assertEqual(p, [(1000, 1100, 0), (9999, 10599, 100)])
+        self.assertEqual(t.mancano, 2)
+        t, p = pezzi((3000, False, ((0, 1500, None, 0, False, False), (0, 100, 1, None, False, False), (1500, 1500, 5, None, False, False))))
+        self.assertEqual((t.riempi, p), ([(0, 1024, 0)], []))
+        # la testa può essere più corta della prima porzione e la seconda non serve
+        t, p = pezzi((3000, False, ((0, 3000, 100000, None, False, False), (3000, 10, 5, None, False, False))))
+        self.assertEqual(len(p), 1)
+
+    def test_leggi_teste(self):
+        base = bytearray(b"\x00" * (512 * 64))
+        base[512 * 8:512 * 8 + 6] = b"PK\x03\x04aa"            # testa di un file cifrabile
+        base[512 * 20:512 * 20 + 4] = b"MZ\x90\x00"            # testa di un file qualunque
+        with tempfile.TemporaryDirectory() as d:
+            img = Path(d) / "img.bin"
+            img.write_bytes(bytes(base))
+            decisioni = {}
+            a = _args()
+            t1, t2, t3 = (cifrati._Testa(i, "dat", 1500, 1024) for i in (1, 2, 3))
+            for t in (t1, t2, t3):
+                t.mancano = 2
+            t2.mancano = 1
+            t3.riempi = [(600, 424, 7)]
+            pezzi = [(512 * 8, 512 * 8 + 600, 0, t1), (512 * 8 + 600, 512 * 8 + 1024, 600, t1),
+                     (512 * 20, 512 * 20 + 1024, 0, t2),
+                     (512 * 40, 512 * 40 + 100, 0, t3), (512 * 40 + 100, 512 * 40 + 600, 100, t3)]
+            with _ConStrumenti(None, img):
+                self.assertEqual(cifrati.leggi_teste("img", [], [], None), 0)
+                vecchio = cifrati.BLOCCO_SCHERMO
+                cifrati.BLOCCO_SCHERMO = 700                        # blocchi più piccoli delle porzioni: una porzione attraversa più blocchi
+                try:
+                    cifrati.leggi_teste("img", pezzi, [t1, t2, t3], lambda t, b: decisioni.__setitem__(t.sid, b))
+                finally:
+                    cifrati.BLOCCO_SCHERMO = vecchio
+            self.assertTrue(decisioni[1].startswith(b"PK\x03\x04aa"))
+            self.assertTrue(cifrati.possibile(decisioni[1], "dat", 1500, a))
+            self.assertFalse(cifrati.possibile(decisioni[2], "dat", 1500, a))
+            self.assertEqual((decisioni[3][:2], decisioni[3][600:603]), (b"\x00\x00", b"\x07\x07\x07"))
+            # un'immagine più corta del previsto: la testa non si completa e il file resta da esaminare
+            t4 = cifrati._Testa(4, "dat", 1500, 1024)
+            t4.mancano = 1
+            with _ConStrumenti(None, img):
+                cifrati.leggi_teste("img", [(512 * 70, 512 * 70 + 1024, 0, t4)], [t4], lambda t, b: decisioni.__setitem__(t.sid, b))
+            self.assertNotIn(4, decisioni)
+
+
+class ProvaSchermoIntegrazione(unittest.TestCase):
+    """Lo stesso volume con e senza prescreening: stessi riscontri, e rilancio con ripresa."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        (base / "disco.img").write_bytes(S.crea_fat(FILE, CANCELLATI))
+        cls.caso = S.crea_caso(base, base / "disco.img")
+        cls.strumenti = bool(shutil.which("fiwalk") and shutil.which("img_cat"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _nomi(self):
+        return sorted((h["File Name"], h["Cifratura"], h["Metodo di rilevamento"], h["SHA-256 Hash"]) for h in S.hit(self.caso, E))
+
+    def test_stessi_riscontri(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili: il prescreening non si applica")
+        c, _, _ = S.lancia("cifrati.py", self.caso, "--senza-schermo")
+        self.assertEqual(c, 0)
+        senza = self._nomi()
+        self.assertGreaterEqual(len(senza), 12)
+        c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--verifica-schermo", "100")
+        self.assertEqual(c, 0, err)
+        self.assertEqual(self._nomi(), senza)
+        self.assertIn("scartati senza icat", err)
+        self.assertIn("0 discordanti", err)
+        self.assertLess(riep["candidati"], len(FILE))                       # i file scartati non sono candidati
+        # rilancio con ripresa: lo schermo si rilegge dal lancio precedente, nessun doppione
+        c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--riprendi")
+        self.assertEqual(c, 0, err)
+        self.assertIn("ripreso dal lancio precedente", err)
+        self.assertEqual(self._nomi(), senza)
+        S.lancia("cifrati.py", self.caso)                                   # ripristina (soglia predefinita: niente schermo su pochi file)
+
+    def test_soglia_conta_e_opzioni(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        c, riep, err = S.lancia("cifrati.py", self.caso)                    # pochi file: sotto la soglia, nessuno schermo
+        self.assertNotIn("schermo:", err)
+        c, riep, err = S.lancia("cifrati.py", self.caso, "--soglia-schermo", "0", "--conta")
+        self.assertEqual(c, 0, err)
+        self.assertNotIn("schermo:", err)                                   # --conta non legge nulla
+        S.lancia("cifrati.py", self.caso)
+
+    def test_prepara_schermo_in_processo(self):
+        if not self.strumenti:
+            self.skipTest("fiwalk o img_cat non disponibili")
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(senza_schermo=True)), frozenset())
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso, conta=True)), frozenset())
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo()), frozenset())                       # senza caso
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso / "inesistente")), frozenset())
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso, soglia_schermo=10 ** 6)), frozenset())
+        esclusi = cifrati.prepara_schermo(_args_schermo(self.caso))
+        self.assertGreater(len(esclusi), 5)
+        log = self.caso / "log" / "cifrati-P1.schermo.json"
+        self.assertTrue(log.exists())
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso, riprendi=True)), esclusi)   # dalla memoria del lancio precedente
+        log.write_text("non è json")
+        self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso, riprendi=True)), esclusi)   # memoria illeggibile: si ricalcola
+        solo_vivi = cifrati.prepara_schermo(_args_schermo(self.caso, senza_cancellati=True, tutto_il_volume=False))
+        self.assertLessEqual(len(solo_vivi), len(esclusi))
+
+    def test_fiwalk_inutilizzabile(self):
+        # un fiwalk che non produce nulla: lo schermo si disattiva e si esamina file per file, senza errori
+        with _ConStrumenti(""):
+            self.assertEqual(cifrati.prepara_schermo(_args_schermo(self.caso)), frozenset())
+        # un controllo che trova una testa discordante: dopo() lo segnala
+        cifrati._STATO_SCHERMO.update(controllati=3, discordi=1)
+
+        class Es:
+            avvisi = []
+
+            def avviso(self, m, **_):
+                self.avvisi.append(m)
+        es = Es()
+        cifrati.dopo(es, None, None, _args_schermo(senza_strumenti=True), None)
+        cifrati._STATO_SCHERMO.clear()
+        self.assertTrue(any("discordanti" in m for m in es.avvisi))
 
 
 if __name__ == "__main__":

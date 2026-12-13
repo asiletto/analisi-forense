@@ -6,6 +6,7 @@
 
     uv run cifrati.py --caso CASO [--partizione P3] [--tutto-il-volume] [--appdata] [--con-cache] [--minuti N]
                       [--riprendi] [--senza-entropia] [--tabella-strumenti FILE] [--limite-contenitore MIB] [--conta]
+                      [--senza-schermo] [--soglia-schermo N] [--verifica-schermo N]
 
 Due tipi (nomi dello strumento di riferimento):
 
@@ -40,18 +41,32 @@ Ambito dei file letti per "Encrypted Files": come `documenti.py` (cartelle utent
 volumi, Cestino, cancellati recuperabili, escluse le cache); opzioni per estendere. La parte "strumenti" lavora
 sempre su tutto il volume, perché legge solo la tabella.
 
+Velocità (versione 1.1). Con molti candidati (>= `--soglia-schermo`, 10000) un prescreening in UNA passata sul volume scarta i
+file che non possono dare riscontri: un solo `fiwalk` elenca le porzioni di ogni file, un solo `img_cat` legge il volume in
+avanti, e dalla testa di ogni file (1 KiB; 1 MiB se può valere l'euristica; il record MFT per i dati residenti NTFS) si decide.
+Solo i file che passano sono aperti con `icat` e analizzati come prima: stessi riscontri, stessi campi, stessi hash. Ogni dubbio
+(file compresso, porzioni incomplete, dimensione discorde, strumenti assenti) vuol dire "esaminare come prima". L'esito si salva in
+`log/cifrati-<ambito>.schermo.json`, così `--riprendi` non rifà la passata. `--senza-schermo` torna al comportamento 1.0 (un icat per
+file); `--verifica-schermo N` confronta con icat la testa di N file schermati. Niente è scritto su disco: la testa passa in memoria.
+
 Date: tutte dal file system (UTC, secondi, da fls). Nessuna fonte in ora locale.
 Limiti: archivi oltre `--limite-contenitore` MiB si guardano solo nei primi MiB; ZIP con descrittore di dati
 (bit 3) senza dimensione nelle intestazioni locali si esamina solo nella prima voce; nessuna prova di
 decifratura e nessun tentativo di indovinare password. Differenze note rispetto allo strumento di riferimento: references/documenti-media-cifrati.md.
 """
 import argparse
+import hashlib
 import json
 import math
+import random
 import re
+import shutil
 import struct
+import subprocess
 import sys
+import time
 import tomllib
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -60,9 +75,10 @@ import media                      # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import flusso as fc               # noqa: E402
 import tempo                      # noqa: E402
+import casodb                     # noqa: E402
 from casodb import Campo         # noqa: E402
 
-VERSIONE = "1.0"
+VERSIONE = "1.1"
 UTC = " Date/Time - UTC (yyyy-mm-dd)"
 T_ENC, T_TOOL = "Encrypted Files", "Encryption / Anti-forensics Tools"
 TABELLA_PREDEFINITA = Path(__file__).resolve().parents[1] / "dati" / "strumenti-cifratura.toml"
@@ -301,22 +317,380 @@ def analizza(riga: dict, fin, dim: int, args) -> dict | None:
     d = esamina_pgp(t, est) or esamina_vari(t)
     if d:
         return r(d.split(":")[0], d, "firma", "media" if "binario" in d else "alta")
-    # euristica statistica, ultima risorsa
-    if (not args.senza_entropia and dim >= 262144 and dim % 512 == 0 and len(t) >= min(dim, 1 << 20) and est not in EST_NOTI
-            and media.riconosci(t[:64], est, dim)[0] is None and immagine_tipo(t) is None):
+    return euristica(t, est, dim, args)
+
+
+def euristica_ammessa(est: str | None, dim: int, args) -> bool:
+    """Il file può essere un contenitore senza firma? (solo dimensione, estensione e opzioni: non guarda il contenuto)"""
+    return not args.senza_entropia and dim >= 262144 and dim % 512 == 0 and est not in EST_NOTI
+
+
+def euristica(t: bytes, est: str | None, dim: int, args) -> dict | None:
+    """Euristica statistica, ultima risorsa: nessuna firma di formato, entropia e chi-quadro da dati casuali."""
+    if euristica_ammessa(est, dim, args) and len(t) >= min(dim, 1 << 20) \
+            and media.riconosci(t[:64], est, dim)[0] is None and immagine_tipo(t) is None:
         ent, chi = statistiche(t[:1 << 20])
         if ent >= 7.995 and 180 <= chi <= 340:
             nome = "possibile database SQLCipher" if est in ("db", "sqlite", "sqlite3") else "possibile contenitore VeraCrypt/TrueCrypt"
-            return r(f"Contenitore senza firma (euristica)",
-                     f"{nome}: nessuna firma di formato, dimensione multipla di 512, entropia {ent:.4f} bit/byte e chi-quadro {chi:.0f} "
-                     f"compatibili con dati casuali (soglie: >= 7,995 e 180-340)", "euristica",
-                     "media" if est in ("hc", "tc", "vc", "vol", "tomb", "crypt") else "bassa")
+            return {"tipo": "Contenitore senza firma (euristica)",
+                    "cifratura": f"{nome}: nessuna firma di formato, dimensione multipla di 512, entropia {ent:.4f} bit/byte e chi-quadro {chi:.0f} "
+                                 f"compatibili con dati casuali (soglie: >= 7,995 e 180-340)", "metodo": "euristica",
+                    "conf": "media" if est in ("hc", "tc", "vc", "vol", "tomb", "crypt") else "bassa"}
     return None
 
 
 def immagine_tipo(t: bytes):
     """Tipo dalla firma o 'testo'; None se il contenuto non ha alcuna struttura riconoscibile."""
     return fc.immagine.tipo_da_firma(t[:65536])
+
+
+# ------------------------------------------------------------------ prescreening in una passata sul volume
+#
+# Il vecchio schema apriva un `icat` per ogni file candidato (centinaia di migliaia): ~30 ms di CPU a file solo per
+# aprire l'immagine (con un E01 libewf rilegge le tabelle dei blocchi a ogni apertura), quasi tutti per scoprire che
+# il file non c'entra. Qui, quando i candidati sono molti, UN solo `fiwalk` elenca le porzioni (byte_run) di ogni file e UN
+# solo `img_cat` legge il volume in avanti, una volta: dalle porzioni si ricava la testa di ogni file (1 KiB, oppure
+# 1 MiB se può valere l'euristica statistica; di un dato residente NTFS, dal record MFT) e si scartano i file la cui testa non può dare alcun riscontro. Chi resta
+# passa dal percorso di sempre (icat + analizza + hash): i risultati sono gli stessi per costruzione. Ogni dubbio
+# (file compresso dal file system, porzioni mancanti, dimensione discorde, record MFT illeggibile, strumenti assenti) significa "esaminare come prima", mai "scartare".
+
+SOGLIA_SCHERMO = 10000            # sotto questo numero di candidati l'apertura di fiwalk costa più dell'icat file per file
+VERSIONE_SCHERMO = 1
+BLOCCO_SCHERMO = 16 << 20           # byte letti da img_cat alla volta
+NS_DFXML = "{http://www.forensicswiki.org/wiki/Category:Digital_Forensics_XML}"
+FIRME_KEEPASS = (bytes.fromhex("03d9a29a67fb4bb5"), bytes.fromhex("03d9a29a65fb4bb5"))
+_STATO_SCHERMO: dict = {}
+
+
+def possibile(t: bytes, est: str | None, dim: int, args) -> bool:
+    """La testa `t` può dare un riscontro in `analizza`? Stesse condizioni di `analizza`, senza leggere oltre la testa."""
+    if (t[:4] in (b"PK\x03\x04", b"Rar!", b"%PDF") or t[:6] == b"7z\xbc\xaf\x27\x1c" or t[:8] == fc.FIRMA_OLE
+            or t[:1024].find(b"%PDF-") >= 0 or t[:8] in FIRME_KEEPASS or t[:6] == b"LUKS\xba\xbe" or t[3:11] == b"-FVE-FS-"):
+        return True
+    if esamina_pgp(t, est) or esamina_vari(t):
+        return True
+    return euristica(t, est, dim, args) is not None
+
+
+def testa_richiesta(est: str | None, dim: int, args) -> int:
+    """Quanti byte iniziali servono per decidere: 1 MiB se può valere l'euristica statistica, altrimenti 1 KiB."""
+    return min(dim, 1 << 20) if euristica_ammessa(est, dim, args) else min(dim, 1024)
+
+
+def dato_residente(rec: bytes, dim: int) -> bytes | None:
+    """Il dato residente (attributo $DATA senza nome) di un record MFT, con le correzioni di sequenza ripristinate; None se
+    il record non è valido o il dato non è tutto lì (non residente, dimensione discorde)."""
+    if rec[:4] != b"FILE" or len(rec) < 48 or len(rec) % 512:
+        return None
+    usa, n = struct.unpack_from("<HH", rec, 4)
+    if n != len(rec) // 512 + 1 or usa + 2 * n > len(rec):
+        return None
+    r = bytearray(rec)
+    for i in range(1, n):
+        q = i * 512 - 2
+        if r[q:q + 2] != rec[usa:usa + 2]:
+            return None
+        r[q:q + 2] = rec[usa + 2 * i:usa + 2 * i + 2]
+    off = struct.unpack_from("<H", r, 0x14)[0]
+    while off + 24 <= len(r):
+        tipo, lung = struct.unpack_from("<II", r, off)
+        if tipo == 0xFFFFFFFF or lung < 24 or off + lung > len(r):
+            return None
+        if tipo == 0x80 and r[off + 9] == 0:
+            vl, vo = struct.unpack_from("<IH", r, off + 0x10)
+            if r[off + 8] != 0 or vl != dim or off + vo + vl > len(r):
+                return None
+            return bytes(r[off + vo:off + vo + vl])
+        off += lung
+    return None
+
+
+def comando_img_cat(immagine: str, primo: int, ultimo: int) -> list[str]:
+    """`img_cat` dal settore `primo` al settore `ultimo` compreso (img_cat rifiuta `-s 0`: per cominciare dall'inizio lo omette)."""
+    return [shutil.which("img_cat") or "img_cat"] + (["-s", str(primo)] if primo else []) + ["-e", str(ultimo), str(immagine)]
+
+
+def dimensione_record(immagine: str, offset: int) -> int | None:
+    """Dimensione di un record MFT (byte) dal settore di avvio del volume NTFS che comincia a `offset`; None se non si legge."""
+    try:
+        r = subprocess.run(comando_img_cat(immagine, offset // 512, offset // 512 + 1), capture_output=True, env=fc._AMBIENTE, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    b = r.stdout
+    if len(b) < 512 or b[3:11] != b"NTFS    ":
+        return None
+    per_settore, per_cluster, v = struct.unpack_from("<HB", b, 0x0B) + struct.unpack_from("<b", b, 0x40)
+    rs = v * per_settore * per_cluster if v > 0 else 1 << -v
+    return rs if rs in (1024, 2048, 4096) else None
+
+
+def mappa_fiwalk(immagine: str, offset: int, ntfs: bool, inodi: set[int]) -> dict[int, tuple | None]:
+    """inode -> (dimensione, compresso, porzioni) per i file del volume che comincia a `offset` (byte), da `fiwalk -x`.
+    None per un inode con porzioni discordanti. Porzione: (offset nel file, lunghezza, offset nell'immagine, riempimento,
+    residente, speciale)."""
+    exe = shutil.which("fiwalk")
+    if not exe:
+        return {}
+    mappa: dict[int, tuple | None] = {}
+    p = subprocess.Popen([exe, "-z", "-x", str(immagine)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=fc._AMBIENTE)
+    volume = None
+    try:
+        for ev, el in ET.iterparse(p.stdout, events=("start", "end")):
+            if ev == "start":
+                if el.tag == NS_DFXML + "volume":
+                    volume = int(el.get("offset", "-1"))
+                continue
+            if el.tag == NS_DFXML + "volume":
+                volume = None
+            elif el.tag == NS_DFXML + "fileobject":
+                try:
+                    if volume == offset:
+                        _registra_oggetto(el, ntfs, inodi, mappa)
+                finally:
+                    el.clear()
+    except (ET.ParseError, OSError, ValueError):
+        pass                                        # elenco troncato: quel che manca verrà esaminato come prima
+    finally:
+        p.kill()
+        p.stdout.close()
+        p.wait()
+    return mappa
+
+
+def _registra_oggetto(el, ntfs: bool, inodi: set[int], mappa: dict) -> None:
+    ino = el.find(NS_DFXML + "inode")
+    if ino is None or not (ino.text or "").isdigit() or int(ino.text) not in inodi:
+        return
+    inode = int(ino.text)
+    nome = el.findtext(NS_DFXML + "filename") or ""
+    if ntfs and ":" in nome.rsplit("/", 1)[-1]:
+        return                                      # flusso alternativo di dati (file:flusso): altro contenuto, stesso inode
+    try:
+        dim = int(el.findtext(NS_DFXML + "filesize") or "-1")
+        porzioni = []
+        for br in el.iter(NS_DFXML + "byte_run"):
+            a = br.attrib
+            speciale = bool(set(a) - {"file_offset", "fs_offset", "img_offset", "len", "fill", "type"}) or a.get("type", "resident") != "resident"
+            porzioni.append((int(a["file_offset"]), int(a.get("len", 0)), int(a["img_offset"]) if "img_offset" in a else None,
+                             int(a["fill"]) if "fill" in a else None, a.get("type") == "resident", speciale))
+    except ValueError:
+        mappa[inode] = None
+        return
+    voce = (dim, el.find(NS_DFXML + "compressed") is not None, tuple(sorted(porzioni, key=lambda x: x[0])))
+    if inode in mappa and mappa[inode] != voce:
+        mappa[inode] = None                         # due elenchi diversi per lo stesso inode: non ci si fida
+    else:
+        mappa[inode] = voce
+
+
+class _Testa:
+    """La testa di un file da leggere dal volume. Di un dato residente (NTFS) si legge il record MFT intero (`tamp` byte)."""
+    __slots__ = ("sid", "est", "dim", "lungh", "tamp", "residente", "mancano", "buf", "riempi")
+
+    def __init__(self, sid, est, dim, lungh):
+        self.sid, self.est, self.dim, self.lungh = sid, est, dim, lungh
+        self.tamp = lungh
+        self.residente = False
+        self.mancano = 0
+        self.buf = None
+        self.riempi = []
+
+
+def pezzi_della_testa(riga: dict, voce: tuple, offset: int, ntfs: bool, args, mft: tuple | None = None):
+    """(testa, [(inizio, fine, destinazione)]) per leggere la testa del file dalle sue porzioni; None se non è affidabile.
+    `mft` = (porzioni di $MFT, dimensione del record): serve per i dati residenti, di cui `fiwalk` non dà la posizione giusta."""
+    dim, compresso, porzioni = voce
+    if compresso or dim != riga["dimensione"]:
+        return None
+    t = _Testa(riga["sorgente_id"], riga["estensione"], dim, testa_richiesta(riga["estensione"], dim, args))
+    if any(x[4] for x in porzioni):                        # dato residente: sta nel record MFT del file
+        if not ntfs or mft is None or len(porzioni) != 1 or porzioni[0][5] or riga["voce"] is None:
+            return None
+        rs = mft[1]
+        pos = riga["voce"] * rs
+        for fo, ln, io, riempimento, residente, speciale in mft[0]:
+            if fo <= pos and pos + rs <= fo + ln and io is not None and riempimento is None and not speciale:
+                t.residente, t.tamp, t.mancano = True, rs, 1
+                return t, [(io + pos - fo, io + pos - fo + rs, 0)]
+        return None
+    pos, pezzi = 0, []
+    for fo, ln, io, riempimento, residente, speciale in porzioni:
+        if pos >= t.lungh:
+            break
+        if speciale or fo > pos:
+            return None
+        if fo + ln <= pos:
+            continue
+        n = min(t.lungh, fo + ln) - pos
+        if riempimento is not None:
+            t.riempi.append((pos, n, riempimento))
+        elif io is None:
+            return None
+        else:
+            inizio = io + pos - fo
+            pezzi.append((inizio, inizio + n, pos))
+        pos += n
+    if pos < t.lungh:
+        return None
+    t.mancano = len(pezzi)
+    return t, pezzi
+
+
+def leggi_teste(immagine: str, pezzi: list, teste: list[_Testa], decidi) -> int:
+    """Una passata in avanti con `img_cat`: riempie le teste e chiama `decidi(testa, byte)` appena una è completa."""
+    if not pezzi:
+        return 0
+    pezzi.sort(key=lambda x: x[0])
+    primo, ultimo = pezzi[0][0] // 512, (max(x[1] for x in pezzi) - 1) // 512
+    p = subprocess.Popen(comando_img_cat(immagine, primo, ultimo), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=fc._AMBIENTE)
+    pos, i, attivi, letti = primo * 512, 0, [], 0
+    try:
+        while i < len(pezzi) or attivi:
+            blocco = p.stdout.read(BLOCCO_SCHERMO)
+            if not blocco:
+                break
+            letti += len(blocco)
+            fine = pos + len(blocco)
+            while i < len(pezzi) and pezzi[i][0] < fine:
+                attivi.append(pezzi[i])
+                i += 1
+            restano = []
+            for inizio, fin, dest, t in attivi:
+                a, b = max(inizio, pos), min(fin, fine)
+                if t.buf is None:
+                    t.buf = bytearray(t.tamp)
+                    for d, n, v in t.riempi:
+                        t.buf[d:d + n] = bytes([v]) * n
+                t.buf[dest + a - inizio:dest + b - inizio] = blocco[a - pos:b - pos]
+                if fin > fine:
+                    restano.append((inizio, fin, dest, t))
+                else:
+                    t.mancano -= 1
+                    if t.mancano == 0:
+                        decidi(t, bytes(t.buf))
+                        t.buf = None
+            attivi = restano
+            pos = fine
+    finally:
+        p.kill()
+        p.stdout.close()
+        p.wait()
+    return letti
+
+
+def schermo_del_volume(args, caso, part, righe: list[dict]) -> set[int] | None:
+    """Gli `sorgente_id` dei file (tra `righe`) la cui testa non può dare riscontri. None se lo schermo non è possibile."""
+    ntfs = (part["file_system"] or "").upper().startswith("NTFS")
+    offset = part["settore_inizio"] * 512
+    t0 = time.monotonic()
+    per_voce = {r["voce"] for r in righe if r["voce"] is not None} | ({0} if ntfs else set())
+    mappa = mappa_fiwalk(caso.percorso_immagine(), offset, ntfs, per_voce)
+    if not mappa:
+        return None
+    mft = None
+    if ntfs and mappa.get(0):
+        rs = dimensione_record(caso.percorso_immagine(), offset)
+        mft = (mappa[0][2], rs) if rs else None
+    teste, pezzi = [], []
+    for r in righe:
+        voce = mappa.get(r["voce"])
+        pz = pezzi_della_testa(r, voce, offset, ntfs, args, mft) if voce else None
+        if pz:
+            teste.append(pz[0])
+            pezzi += [(a, b, d, pz[0]) for a, b, d in pz[1]]
+    esclusi: set[int] = set()
+    n_verifica = min(getattr(args, "verifica_schermo", 0), len(teste))
+    campione = {t.sid for t in random.Random(0).sample(teste, n_verifica)} if n_verifica else set()
+    teste_campione: dict[int, tuple[bytes, _Testa]] = {}
+
+    def decidi(t: _Testa, testa: bytes | None) -> None:
+        if t.residente:
+            testa = dato_residente(testa, t.dim)           # record MFT -> contenuto del file
+        if testa is None:
+            return                                         # record illeggibile: il file resta da esaminare
+        if t.sid in campione:
+            teste_campione[t.sid] = (testa, t)
+        if not possibile(testa, t.est, t.dim, args):
+            esclusi.add(t.sid)
+
+    for t in teste:                                  # teste fatte solo di riempimento: nessuna lettura dall'immagine
+        if t.mancano == 0:
+            t.buf = bytearray(t.tamp)
+            for d, n, v in t.riempi:
+                t.buf[d:d + n] = bytes([v]) * n
+            decidi(t, bytes(t.buf))
+    letti = leggi_teste(caso.percorso_immagine(), pezzi, teste, decidi)
+    discordi, diverse, esempi = 0, 0, []
+    if teste_campione:                               # controllo: lo schermo non deve scartare ciò che icat farebbe passare
+        by_sid = {r["sorgente_id"]: r for r in righe}
+        for sid, (testa, t) in teste_campione.items():
+            try:
+                with fc.Lettore(caso.percorso_immagine(), part["settore_inizio"], by_sid[sid]["voce_mft"]) as f:
+                    da_icat = f.leggi(t.lungh)
+            except Exception:
+                da_icat = None
+            if da_icat == testa:
+                continue
+            diverse += 1                             # es. NTFS con dimensione inizializzata minore: icat dà zeri, il volume dati vecchi
+            if da_icat is None or (possibile(da_icat, t.est, t.dim, args) and not possibile(testa, t.est, t.dim, args)):
+                discordi += 1
+                esempi.append(by_sid[sid]["percorso"])
+                esclusi.discard(sid)
+    _STATO_SCHERMO.update(controllati=len(teste_campione), discordi=discordi, diverse=diverse)
+    print(f"  schermo: {len(righe)} candidati, {len(teste)} con testa dal volume, {len(esclusi)} scartati senza icat, "
+          f"{letti >> 20} MiB letti in una passata, {time.monotonic() - t0:.0f} s"
+          + (f"; controllo su {len(teste_campione)} teste: {discordi} discordanti, {diverse} con byte diversi" if teste_campione else ""), file=sys.stderr)
+    for e in esempi[:5]:
+        print(f"  schermo: testa discordante da icat: {e}", file=sys.stderr)
+    return esclusi
+
+
+def chiave_schermo(args, caso, part, righe: list[dict]) -> str:
+    img = Path(caso.percorso_immagine())
+    dati = [VERSIONE_SCHERMO, str(img), img.stat().st_size if img.exists() else 0, part["settore_inizio"], len(righe),
+            sum(r["sorgente_id"] for r in righe), bool(args.senza_entropia), args.dimensione_max]
+    return hashlib.sha256(json.dumps(dati).encode()).hexdigest()
+
+
+def prepara_schermo(args) -> frozenset[int]:
+    """Calcola (o rilegge dal lancio precedente, con --riprendi) i file da non esaminare. Vuoto se lo schermo non si applica."""
+    if (getattr(args, "senza_schermo", True) or getattr(args, "conta", False) or not getattr(args, "caso", None)
+            or not shutil.which("fiwalk") or not shutil.which("img_cat")):
+        return frozenset()
+    try:
+        caso = casodb.apri(args.caso, sola_lettura=True)
+    except casodb.ErroreCaso:
+        return frozenset()
+    try:
+        part = caso.partizione(args.partizione)
+        per = fc.perimetro_da_argomenti(args)
+        righe = []
+        for r in caso.db.execute(
+                "SELECT sorgente_id, percorso, voce, voce_mft, estensione, dimensione, cancellato FROM sorgente WHERE padre_id = ? "
+                "AND tipo = 'file' AND dimensione >= 16 AND dimensione <= ? AND copia_shadow IS NULL AND cancellato <= 1",
+                (part["sorgente_id"], args.dimensione_max)):
+            if (not r["cancellato"] or per.cancellati) and fc.nel_perimetro(r["percorso"], r["cancellato"], per):
+                righe.append(dict(r))
+        if len(righe) < getattr(args, "soglia_schermo", SOGLIA_SCHERMO):
+            return frozenset()
+        cache = caso.cartella_log / f"cifrati-{args.ambito or part['sigla']}.schermo.json"
+        chiave = chiave_schermo(args, caso, part, righe)
+        if args.riprendi and cache.exists():
+            try:
+                c = json.loads(cache.read_text())
+                if c.get("chiave") == chiave:
+                    print(f"  schermo: ripreso dal lancio precedente ({len(c['esclusi'])} file già scartati)", file=sys.stderr)
+                    return frozenset(c["esclusi"])
+            except (ValueError, KeyError, OSError):
+                pass
+        esclusi = schermo_del_volume(args, caso, part, righe)
+        if esclusi is None:
+            print("  schermo: elenco dei file non disponibile, si esamina file per file", file=sys.stderr)
+            return frozenset()
+        cache.write_text(json.dumps({"chiave": chiave, "esclusi": sorted(esclusi), "controllo": _STATO_SCHERMO}))
+        return frozenset(esclusi)
+    finally:
+        caso.chiudi()
 
 
 # ------------------------------------------------------------------ lettura e scrittura
@@ -329,11 +703,19 @@ def aggiungi_argomenti(ap):
     g.add_argument("--tabella-strumenti", action="append", default=[], metavar="FILE",
                    help="altra tabella di strumenti (stesso formato TOML), da sommare a quella predefinita (ripetibile)")
     g.add_argument("--senza-strumenti", action="store_true", help="salta la parte 'Encryption / Anti-forensics Tools'")
+    g.add_argument("--senza-schermo", action="store_true",
+                   help="niente prescreening in una passata (fiwalk + img_cat): ogni candidato si apre con icat, come nella versione 1.0")
+    g.add_argument("--soglia-schermo", type=int, default=SOGLIA_SCHERMO, metavar="N",
+                   help=f"il prescreening si usa solo con almeno N candidati (predefinito {SOGLIA_SCHERMO})")
+    g.add_argument("--verifica-schermo", type=int, default=0, metavar="N",
+                   help="rilegge con icat la testa di N file schermati e confronta con quella letta dal volume (controllo; predefinito 0)")
 
 
 def accetta_fabbrica(args):
+    esclusi = prepara_schermo(args)
+
     def accetta(r: dict) -> bool:
-        return (r["dimensione"] or 0) >= 16
+        return (r["dimensione"] or 0) >= 16 and r["sorgente_id"] not in esclusi
     return accetta
 
 
@@ -372,6 +754,9 @@ def carica_tabelle(percorsi) -> list[dict]:
 
 
 def dopo(es, caso, tipi, args, part):
+    if _STATO_SCHERMO.get("discordi"):
+        es.avviso(f"prescreening: {_STATO_SCHERMO['discordi']} teste su {_STATO_SCHERMO['controllati']} controllate sono discordanti "
+                  "dalla lettura con icat; rilanciare con --senza-schermo")
     if args.senza_strumenti:
         return
     gia = caso.db.execute(

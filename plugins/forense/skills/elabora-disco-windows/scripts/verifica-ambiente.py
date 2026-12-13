@@ -52,7 +52,7 @@ def controlla() -> dict:
 
     trovati = immagine.strumenti()
     for nome, percorso in trovati.items():
-        voce(nome, percorso is not None, percorso or "assente", indispensabile=nome != "blkls")
+        voce(nome, percorso is not None, percorso or "assente", indispensabile=nome not in ("blkls", "fiwalk"))
     if trovati.get("mmls"):
         voce("versione Sleuth Kit", True, _uscita(["mmls", "-V"]))
     if trovati.get("img_stat"):

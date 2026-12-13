@@ -223,7 +223,7 @@ tipi = ["Pictures", "Videos", "Audio"]
 [[parser]]
 nome = "cifrati"
 script = "scripts/cifrati.py"
-descrizione = "File cifrati riconosciuti dalla struttura (euristica marcata) e strumenti di cifratura/anti-forensics da tabella; in flusso dall'immagine"
+descrizione = "File cifrati riconosciuti dalla struttura (euristica marcata) e strumenti di cifratura/anti-forensics da tabella; in flusso dall'immagine, con prescreening in una passata sul volume (fiwalk + img_cat) quando i candidati sono molti"
 ingresso = []
 flusso = true
 dopo = ["registro-programmi", "prefetch", "archivi"]   # anche dopo archivi: trova gli strumenti/file cifrati dentro gli archivi

@@ -44,7 +44,7 @@ uv run S/crea-caso.py --caso CASO --immagine DECIFRATO.raw      # poi elabora.py
 - L'immagine è letta in sola lettura; l'uscita non deve esistere (non si sovrascrive nulla), è scritta in `USCITA.part` e rinominata alla fine. Su stdout esce un JSON con lo SHA-256 della sorgente e del raw, le dimensioni, l'offset usato e gli avvisi: copiarlo nel registro delle attività. L'uscita va **fuori** dalla cartella delle evidenze.
 - Un volume decifrato è un file system nudo, senza tabella delle partizioni: `crea-caso` lo sceglie da solo come principale. Il raw intermedio non si può evitare: i comandi di Sleuth Kit vogliono un file, non un oggetto Python.
 - Senza la chiave, il volume resta cifrato e non analizzabile. Se la libreria non si installa su quel sistema (ruote precompilate per macOS arm64/x86-64, Linux e Windows; altrimenti serve un compilatore), si ripiega sulla procedura manuale (`dislocker`, `bdeinfo`...), dichiarandola.
-- Lo stesso riconoscimento e lo stesso script valgono per QCOW2, LUKS e LVM2 (vedi la skill `elabora-disco-linux`); VDI ripiega su `qemu-img`.
+- Lo stesso riconoscimento e lo stesso script valgono per QCOW2, LUKS1 e LVM2 (vedi la skill `elabora-disco-linux`; i LUKS2 non li legge la libreria); VDI ripiega su `qemu-img`.
 
 ## Le fasi
 

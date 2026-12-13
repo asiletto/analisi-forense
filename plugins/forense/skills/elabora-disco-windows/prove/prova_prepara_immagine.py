@@ -42,7 +42,8 @@ CHIAVE_RIPRISTINO = "-".join(["123456"] * 8)
 FIRME = {
     "qcow2": b"QFI\xfb" + bytes(1020),
     "bitlocker": b"\xeb\x58\x90-FVE-FS-" + bytes(1013),
-    "luks": b"LUKS\xba\xbe\x00\x02" + bytes(1016),
+    "luks": b"LUKS\xba\xbe\x00\x01" + bytes(1016),
+    "luks2": b"LUKS\xba\xbe\x00\x02" + bytes(1016),
     "lvm2": bytes(512) + b"LABELONE" + bytes(16) + b"LVM2" + bytes(484),
     "vdi": b"<<< Oracle VM VirtualBox Disk Image >>>\n" + bytes(984),
 }
@@ -334,6 +335,14 @@ class ProvaPreparaImmagine(unittest.TestCase):
         r = self.ok("--file-password", str(self.pw))
         self.assertEqual(r["formato"], "luks")
         self.assertEqual(self.uscita.read_bytes(), CONTENUTO)
+
+    def test_luks2_rifiutato_con_messaggio_chiaro(self):
+        self.scrivi_img("luks2")
+        err = self.errore("--file-password", str(self.pw))
+        self.assertIn("LUKS2", err)
+        self.assertIn("solo LUKS1", err)
+        self.assertNotIn("passphrase errata", err)
+        self.assertFalse(self.uscita.exists())
 
     def test_luks_apre_ma_resta_bloccato(self):
         self.scrivi_img("luks")

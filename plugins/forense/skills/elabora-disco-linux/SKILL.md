@@ -32,7 +32,7 @@ uv run S/elabora.py --caso CASO --immagine DISCO.raw --fuso Europe/Rome [--parti
 
 ## File system non ext (XFS, Btrfs, LVM, LUKS, cifrati)
 
-The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). QCOW2, LUKS, LVM2 e BitLocker li prepara da solo `prepara-immagine.py` con le librerie libyal in Python (dipendenze PEP 723 installate da `uv`: `libqcow-python`, `libluksde-python`, `libvslvm-python`, `libbde-python`; ruote precompilate, nessun compilatore, nessun programma esterno, nessun FUSE, nessun root, anche su macOS): legge l'immagine in sola lettura e scrive il raw del volume convertito o decifrato, poi si elabora quel raw. Per XFS e Btrfs, e per VDI, serve ancora uno strumento esterno.
+The Sleuth Kit legge solo ext2/3/4 (e i file system Windows). QCOW2, LUKS1, LVM2 e BitLocker li prepara da solo `prepara-immagine.py` con le librerie libyal in Python (dipendenze PEP 723 installate da `uv`: `libqcow-python`, `libluksde-python`, `libvslvm-python`, `libbde-python`; ruote precompilate, nessun compilatore, nessun programma esterno, nessun FUSE, nessun root, anche su macOS): legge l'immagine in sola lettura e scrive il raw del volume convertito o decifrato, poi si elabora quel raw. Per XFS e Btrfs, e per VDI, serve ancora uno strumento esterno.
 
 `crea-caso` riconosce dalla firma i formati da preparare (QCOW2, VDI, LUKS, BitLocker, LVM2), anche senza estensione: per esempio lo snapshot di un server cloud è spesso un QCOW2 chiamato `…-snapshot`, che TSK leggerebbe come "raw" **senza dare errori** (nessuna partizione, nessun file system). Se lo è l'intera immagine si ferma e stampa il comando esatto di `prepara-immagine.py`; se lo è una partizione la elenca con la nota `[FORMATO: da preparare]` e un avviso col comando (già con `--settore`/`--n-settori` da `mmls`), e non la sceglie mai come principale (se è il volume più grande, per esempio un C: cifrato accanto a un ripristino in chiaro, non sceglie nessuna principale: decidi tu).
 
@@ -42,7 +42,7 @@ uv run S/crea-caso.py --caso CASO --immagine RAW        # poi elabora.py
 ```
 
 - **QCOW2**: nessuna opzione (`--formato` si ricava dalla firma). Si converte il file intero in un raw con la sua tabella delle partizioni. Un QCOW2 con file di base (snapshot incrementale) si rifiuta con un messaggio: consolidare prima la catena. Il raw intermedio non si può evitare: i comandi TSK (`mmls`, `fls`, `icat`) vogliono un file, e un QCOW2 ha cluster allocati a richiesta e non byte contigui.
-- **LUKS** (LUKS1 e LUKS2 con le librerie): `--file-password FILE` con la passphrase; scrive il raw del volume decifrato. Passphrase errata e intestazione troncata danno lo stesso errore della libreria: lo script lo dice nel messaggio, senza mai uscire con un raw parziale.
+- **LUKS1** (con la libreria; provato con cryptsetup reale): `--file-password FILE` con la passphrase (la prima riga, senza a-capo finale: se il volume è stato creato con `cryptsetup --key-file` su un file con a-capo, l'a-capo fa parte della passphrase); scrive il raw del volume decifrato. Passphrase errata e intestazione troncata danno lo stesso errore della libreria: lo script lo dice nel messaggio, senza mai uscire con un raw parziale. **LUKS2 non è supportato** da libluksde (anche con PBKDF2, non solo argon2id): lo script si ferma con un messaggio; usare cryptsetup in un Linux isolato (`apri-luks-modello.sh` della skill analisi-forense) ed estrarre con `dd` dal mapping.
 - **LVM2**: un volume logico per volta con `--volume-logico NOME`; senza il nome, se i volumi sono più d'uno, li elenca e si ferma. Supporta un solo volume fisico (un gruppo che si estende su più dischi non è gestito: limite noto, non provato).
 - **BitLocker**: vedi la skill `elabora-disco-windows` (`--file-password`, `--chiave-ripristino`).
 - **La password non va mai sulla riga di comando**: `--file-password FILE` (permessi 600), `--password-stdin` o `--var-password NOME`; non è mai stampata né salvata.
@@ -76,7 +76,7 @@ Su Linux i collegamenti simbolici sono ovunque (`etc/localtime`, `resolv.conf`, 
 
 ## Limiti noti (da dichiarare nel report)
 
-- Solo ext2/3/4 (TSK); XFS/Btrfs vanno convertiti prima (non vengono riconosciuti: risultano partizioni senza file system); QCOW2, LUKS, BitLocker e LVM2 si preparano con `prepara-immagine.py` (VDI con `qemu-img`).
+- Solo ext2/3/4 (TSK); XFS/Btrfs vanno convertiti prima (non vengono riconosciuti: risultano partizioni senza file system); QCOW2, LUKS1, BitLocker e LVM2 si preparano con `prepara-immagine.py` (LUKS2 con `cryptsetup open --readonly` in un Linux isolato) (VDI con `qemu-img`).
 - `pacchetti-linux`: solo Debian/Ubuntu (dpkg/apt); RPM/dnf non ancora gestiti; rotazioni `.gz` dei log non lette.
 - `journal-systemd`: i payload compressi con ZSTD non vengono decodificati (di norma solo i messaggi lunghi); i sigilli FSS non sono verificati.
 - `accessi-linux`: `faillog`/`tallylog` e i contatori di pam non gestiti.

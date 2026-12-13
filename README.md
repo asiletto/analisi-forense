@@ -47,6 +47,7 @@ Tutta la lettura del disco passa da [The Sleuth Kit](https://www.sleuthkit.org/)
 | `icat` | legge il contenuto di un file **in flusso**, dato il suo inode — il cuore dell'analisi senza estrazione |
 | `istat` | metadati di un singolo inode |
 | `blkls` | estrae lo spazio **non allocato** e lo **slack**, per il carving |
+| `fiwalk` | elenca in una volta le porzioni di ogni file: la ricerca dei file cifrati legge così il volume una volta sola invece di aprire l'immagine per ogni file (facoltativo: senza, la ricerca è più lenta ma uguale) |
 | `img_cat` | legge intervalli grezzi del volume |
 
 Per le **immagini E01** (EnCase) TSK dev'essere compilato con **libewf**. Le **copie shadow** (VSS) sono lette con **libvshadow**. TSK legge nativamente anche i dischi **VMDK** di VMware.
@@ -65,7 +66,7 @@ Le librerie Python usate, e che cosa leggono:
 | `libesedb-python` | database ESE/EDB: SRUM (`SRUDB.dat`), WebCache di Edge/IE |
 | `olefile` | contenitori OLE: jump list, vecchi documenti Office, metadati |
 | `pycryptodome` | DPAPI e AES-GCM, per decifrare le password dei browser |
-| `libqcow-python`, `libbde-python`, `libluksde-python`, `libvslvm-python` | preparazione in raw dei dischi QCOW2, BitLocker, LUKS e LVM2 (`prepara-immagine.py`) |
+| `libqcow-python`, `libbde-python`, `libluksde-python`, `libvslvm-python` | preparazione in raw dei dischi QCOW2, BitLocker, LUKS1 e LVM2 (`prepara-immagine.py`) |
 | `volatility3` | **dump di RAM** Windows e Linux (Volatility 3 come libreria: nessun programma da installare): processi, rete, servizi, DLL, registro in memoria, moduli del kernel, file aperti… |
 | `libewf-python`, `libvshadow-python`, `pytsk3` | accesso a E01 e copie shadow a livello di libreria dove serve |
 | *libreria standard* (`zipfile`, `tarfile`, `gzip`, `sqlite3`, `struct`…) | archivi, carving, parser dei database SQLite dei browser, DPAPI in puro Python |
@@ -101,14 +102,15 @@ Il contratto che ogni parser deve rispettare è in [`plugins/forense/lib/CONTRAT
 ## Requisiti
 
 - **Claude Code**.
-- **The Sleuth Kit** nel `PATH` (`mmls`, `fsstat`, `fls`, `icat`, `istat`, `img_stat`, `img_cat`, `blkls`), compilato con **libewf** per le immagini E01.
+- **The Sleuth Kit** nel `PATH` (`mmls`, `fsstat`, `fls`, `icat`, `istat`, `img_stat`, `img_cat`, `blkls`; facoltativo `fiwalk`), compilato con **libewf** per le immagini E01.
 - **uv** ([installazione](https://docs.astral.sh/uv/getting-started/installation/)): lancia gli script e installa da solo le dipendenze Python. Serve la rete al primo lancio di ogni parser.
 - **SQLite con FTS5**.
 - macOS o Linux. Python non va installato a parte: lo gestisce `uv`.
 - **Facoltativi, solo per certe evidenze** (dichiarati; il plugin li usa se ci sono e, se mancano, lo dice):
   - **simboli di Volatility** per la RAM: i pacchetti `windows.zip` per Windows, il profilo ISF del kernel esatto per Linux (skill `artefatti-memoria`);
-  - le librerie **libyal** (`libqcow-python`, `libbde-python`, `libluksde-python`, `libvslvm-python`), che `uv` installa da solo, per preparare i dischi QCOW2, BitLocker, LUKS e LVM2 con `prepara-immagine.py`: nessun programma esterno, nessun FUSE, nessun privilegio di amministratore, anche su macOS;
-  - **`qemu-img`** solo per i dischi VDI.
+  - le librerie **libyal** (`libqcow-python`, `libbde-python`, `libluksde-python`, `libvslvm-python`), che `uv` installa da solo, per preparare i dischi QCOW2, BitLocker, LUKS1 e LVM2 con `prepara-immagine.py`: nessun programma esterno, nessun FUSE, nessun privilegio di amministratore, anche su macOS;
+  - **`qemu-img`** solo per i dischi VDI;
+  - **`cryptsetup`** (solo Linux, in un ambiente isolato) per i volumi **LUKS2**, che la libreria non legge.
 
 Lo script `verifica-ambiente.py` della skill `elabora-disco-windows` controlla che ci sia tutto e dice che cosa manca. Non installa nulla.
 
@@ -132,7 +134,7 @@ Poi, in una conversazione: «elabora questo disco Windows: `/percorso/immagine.E
 - **L'evidenza non viene mai modificata**: l'immagine è aperta in sola lettura e tutto il prodotto va nella cartella del caso, che scegli tu e che deve stare **fuori** dalla cartella dell'evidenza.
 - **Nessun file sospetto finisce sul disco.** Dall'immagine vengono copiati solo file di sistema (hive, `.evtx`, database SQLite/ESE di sistema, `.lnk`, Prefetch, metadati NTFS, log di testo, attività pianificate, master key DPAPI), ciascuno dopo un controllo sulla struttura. Eseguibili, script, archivi, documenti, media, pagine web e contenuti di cache sono letti **solo in flusso**: nel database finiscono hash, dimensione e tipo, mai il contenuto. I byte recuperati dal carving e i membri degli archivi non toccano mai il disco. Su una macchina con antivirus un file ostile estratto verrebbe bloccato — e resterebbe comunque un rischio.
 - **Le password dei browser decifrate sono un dato sensibile**: vengono salvate nel caso con un'etichetta apposita. La cartella del caso contiene dati dell'evidenza (hive, cronologie, registri, credenziali): trattala con la stessa riservatezza dell'immagine e **non metterla in un repository**.
-- **Limiti attuali**: dischi **Windows (NTFS)** e **Linux (ext2/3/4)**, in container E01, raw, VMDK, VHD e VHDX; i dischi **QCOW2**, **VDI**, i volumi **LVM2** e quelli **cifrati (BitLocker, LUKS)** si preparano prima in un raw con `prepara-immagine.py`, in sola lettura e con la password data da file, mai sulla riga di comando: il plugin li riconosce dalla firma, anche un QCOW2 senza estensione, e invece di produrre un caso vuoto si ferma e stampa il comando esatto. La partizione principale, anche di un volume nudo, viene scelta da sola. Altri file system (XFS, Btrfs, APFS…) vanno convertiti a mano; LVM su più dischi non è gestito; password **App-Bound v20** non decifrabili offline (recuperabili solo avviando il disco in una VM isolata o per via della DPAPI di SYSTEM); il carving non ricompone i file frammentati e salta i formati senza fine affidabile; gli archivi 7z/RAR/CAB non vengono espansi. Il collaudo contro lo strumento di riferimento confronta gli hit ricavati per parsing e mostra a parte il carving.
+- **Limiti attuali**: dischi **Windows (NTFS)** e **Linux (ext2/3/4)**, in container E01, raw, VMDK, VHD e VHDX; i dischi **QCOW2**, **VDI**, i volumi **LVM2** e quelli **cifrati (BitLocker, LUKS1)** si preparano prima in un raw con `prepara-immagine.py`, in sola lettura e con la password data da file, mai sulla riga di comando: il plugin li riconosce dalla firma, anche un QCOW2 senza estensione, e invece di produrre un caso vuoto si ferma e stampa il comando esatto. La partizione principale, anche di un volume nudo, viene scelta da sola. I LUKS2 (il formato predefinito di cryptsetup) la libreria non li legge: si aprono in sola lettura con `cryptsetup open --readonly` in un Linux isolato, e poi si elabora il raw ottenuto con `dd`. Altri file system (XFS, Btrfs, APFS…) vanno convertiti a mano; LVM su più dischi non è gestito; password **App-Bound v20** non decifrabili offline (recuperabili solo avviando il disco in una VM isolata o per via della DPAPI di SYSTEM); il carving non ricompone i file frammentati e salta i formati senza fine affidabile; gli archivi 7z/RAR/CAB non vengono espansi. Il collaudo contro lo strumento di riferimento confronta gli hit ricavati per parsing e mostra a parte il carving.
 - I nomi dei tipi di artefatto e dei campi riprendono quelli di uno strumento forense commerciale di riferimento. Questo progetto non è affiliato né approvato dal suo produttore: ne riusa la nomenclatura solo per rendere confrontabili i risultati.
 
 ---

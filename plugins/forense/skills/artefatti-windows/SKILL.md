@@ -43,7 +43,7 @@ Ogni riga è una voce di `parser.toml`; "scheda" è il file in `references/` con
 | `cestino` | Cestino | `$Recycle.Bin/<SID>/$I*` (+ `$MFT`) | `references/ntfs-sistema.md` |
 | `documenti` (flusso) | Word, Excel, PowerPoint, PDF, RTF, Text Documents | file dell'immagine, ambito predefinito | `references/documenti-media-cifrati.md` |
 | `media` (flusso) | Pictures; Videos; Audio | idem | `references/documenti-media-cifrati.md` |
-| `cifrati` (flusso) | Encrypted Files; Encryption / Anti-forensics Tools | idem (+ esiti di registro e Prefetch) | `references/documenti-media-cifrati.md` |
+| `cifrati` (flusso) | Encrypted Files; Encryption / Anti-forensics Tools | idem (+ esiti di registro e Prefetch); con molti file (>= 10000) prescreening in una passata sul volume con `fiwalk` + `img_cat` (opzionali: senza, si apre un `icat` per file; `--senza-schermo`, `--soglia-schermo`, `--verifica-schermo`) | `references/documenti-media-cifrati.md` |
 
 Elenco aggiornato: `uv run ${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts/elabora.py --caso CASO --elenca`.
 
