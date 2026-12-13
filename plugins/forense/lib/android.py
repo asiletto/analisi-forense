@@ -9,7 +9,7 @@
 - `ms(n)`, `secondi(n)`: tempo Unix (millisecondi / secondi) verso `tempo.Istante` UTC.
 - `tipo_da_firma(testa)`: tipo MIME dai primi byte di un file (immagini, audio, video, PDF, vCard, eseguibili...),
   per gli allegati letti in flusso: il contenuto non si conserva, solo il tipo e gli hash.
-- `decodifica_abx(dati)`, `leggi_xml(percorso)`: XML di Android in formato testo o ABX binario ("ABX\\0", dal
+- `decodifica_abx(dati)` (prima radice), `decodifica_abx_radici(dati)`, `leggi_xml(percorso)`: XML di Android in formato testo o ABX binario ("ABX\\0", dal
   12 in poi: packages.xml, settings_*.xml, ...), restituiti come `xml.etree.ElementTree.Element`.
 
 Niente in questo modulo scrive nell'evidenza né esegue ciò che legge. Il XML ostile è rifiutato se dichiara
@@ -188,6 +188,30 @@ def tipo_da_firma(testa: bytes) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------ percorsi alias di /data
+
+# Su Android `/data/data` è un collegamento a `/data/user/0` (utente proprietario): un'acquisizione può contenere gli
+# stessi file sotto entrambi i nomi (copie, hard link o collegamento simbolico). Il percorso reale è `data/user/0`.
+ALIAS_PERCORSI = (("data/data/", "data/user/0/"),)
+
+
+def chiave_alias(percorso: str) -> tuple[str, bool]:
+    """(percorso canonico, è un alias?) di un percorso dell'acquisizione: `data/data/x` -> (`data/user/0/x`, True).
+
+    Gli altri percorsi tornano invariati con False. Serve a registrare e a far leggere ai parser una volta sola il
+    file che sta sotto due nomi.
+    """
+    for alias, reale in ALIAS_PERCORSI:
+        if percorso.startswith(alias):
+            return reale + percorso[len(alias):], True
+    return percorso, False
+
+
+def sotto_alias(percorso: str) -> bool:
+    """Il percorso sta sotto un nome reale o un alias di /data (il solo caso in cui il confronto dei doppioni serve)."""
+    return any(percorso.startswith(a) or percorso.startswith(r) for a, r in ALIAS_PERCORSI)
+
+
 # ------------------------------------------------------------------ XML testo o ABX
 
 _TOK_START_DOC, _TOK_END_DOC, _TOK_START_TAG, _TOK_END_TAG, _TOK_TEXT = 0, 1, 2, 3, 4
@@ -256,7 +280,17 @@ class _Lettore:
 
 
 def decodifica_abx(dati: bytes) -> ET.Element:
-    """Decodifica un XML binario di Android (ABX) in un albero ElementTree.
+    """Decodifica un XML binario di Android (ABX) in un albero ElementTree: restituisce la PRIMA radice.
+
+    Un ABX può avere più elementi al livello più alto (un XML testuale no): `settings_*.xml` di Android 13 chiude
+    `<settings>` e subito dopo scrive `<namespaceHashes/>`, perché il serializzatore binario non controlla che la
+    radice sia una sola. Le radici successive alla prima non sono un errore; `decodifica_abx_radici` le restituisce.
+    """
+    return decodifica_abx_radici(dati)[0]
+
+
+def decodifica_abx_radici(dati: bytes) -> list[ET.Element]:
+    """Come `decodifica_abx`, ma con tutti gli elementi di primo livello, nell'ordine del file.
 
     Formato (android.util.BinaryXmlSerializer): firma "ABX\\0", poi una sequenza di token da un byte (nibble basso =
     token, alto = tipo del valore). I nomi dei tag e degli attributi sono "interned" (indice a 16 bit nella tabella
@@ -266,7 +300,7 @@ def decodifica_abx(dati: bytes) -> ET.Element:
     if dati[:4] != FIRMA_ABX:
         raise ErroreFormato("non è ABX (manca la firma ABX)")
     r = _Lettore(dati, 4)
-    radice: ET.Element | None = None
+    radici: list[ET.Element] = []
     pila: list[ET.Element] = []
     while r.p < len(dati):
         byte = r.prendi(1)[0]
@@ -279,10 +313,8 @@ def decodifica_abx(dati: bytes) -> ET.Element:
             el = ET.Element(r.interned())
             if pila:
                 pila[-1].append(el)
-            elif radice is None:
-                radice = el
             else:
-                raise ErroreFormato("ABX: più di una radice")
+                radici.append(el)
             pila.append(el)
         elif token == _TOK_END_TAG:
             nome = r.interned()
@@ -301,11 +333,11 @@ def decodifica_abx(dati: bytes) -> ET.Element:
                 pila[-1].text = (pila[-1].text or "") + testo
         else:
             raise ErroreFormato(f"ABX: token {token} sconosciuto")
-    if radice is None:
+    if not radici:
         raise ErroreFormato("ABX senza elementi")
     if pila:
         raise ErroreFormato("ABX troncato (tag non chiusi)")
-    return radice
+    return radici
 
 
 def leggi_xml(percorso: Path) -> ET.Element:

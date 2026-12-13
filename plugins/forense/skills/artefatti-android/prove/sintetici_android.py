@@ -476,6 +476,7 @@ def settings_abx() -> bytes:
     a = Abx().start("settings").attr("version", 1, "int")
     a.start("setting").attr("name", "auto_time").attr("value", "1").attr("package", "android").end("setting")
     a.end("settings")
+    a.start("namespaceHashes").end("namespaceHashes")        # Android 13: secondo elemento di primo livello
     return a.fine()
 
 

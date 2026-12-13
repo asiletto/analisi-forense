@@ -188,6 +188,9 @@ class Stato:
         self.fermato: str | None = None
         self.ultimo: str | None = None
         self.testa = b""                       # primi byte dell'ultimo file letto (per la firma degli allegati)
+        self.alias_scartati = 0                # file sotto un alias (data/data) con lo stesso contenuto del reale
+        self.alias_diversi = 0                 # file sotto un alias con contenuto diverso dal reale: tenuti entrambi
+        self.annotazioni: list[tuple[str, str]] = []     # (percorso reale, percorso alias) da scrivere come attributo
 
 
 def _hash_nuovi(senza_hash: bool):
@@ -316,9 +319,98 @@ def padre_del_caso(caso, tipo: str, nome: str, percorso_origine: str) -> int:
     return sid
 
 
+class Doppioni:
+    """Il file di /data che sta sotto due nomi (`data/data/...` alias di `data/user/0/...`) si registra una volta sola.
+
+    I file con nome reale si registrano subito e si ricordano (hash, dimensione, data); quelli con nome alias restano in
+    attesa fino a fine passata, perché nell'archivio possono venire prima o dopo il reale. In `risolvi`: stesso contenuto
+    -> l'alias si scarta (e il file scritto si cancella), contenuto diverso -> si tengono entrambi, nessun reale -> si
+    tiene l'alias (se il reale è un hard link verso di lui, il file prende il nome reale)."""
+
+    def __init__(self):
+        self.reali: dict[str, dict] = {}
+        self.attesa: dict[str, list[dict]] = {}
+        self.hard: dict[str, dict] = {}              # chiave -> riga `sorgente` dell'hard link reale verso un alias
+
+    def ricorda(self, chiave: str, info: dict) -> None:
+        self.reali[chiave] = info
+
+    def metti_in_attesa(self, chiave: str, voce: dict) -> None:
+        self.attesa.setdefault(chiave, []).append(voce)
+
+
+def stessa_cosa(a: dict, b: dict) -> bool:
+    """Due file di /data sono lo stesso contenuto: stesso inode, stesso SHA-256 o (senza hash) stessa dimensione e data."""
+    if a.get("inode") is not None and a.get("inode") == b.get("inode"):
+        return True
+    if a.get("sha256") and b.get("sha256"):
+        return a["sha256"] == b["sha256"] and a["size"] == b["size"]
+    return a["size"] == b["size"] and a.get("mtime") == b.get("mtime")
+
+
+def _togli_file(scritto: Path | None, base: Path) -> None:
+    """Cancella un file scritto e le cartelle rimaste vuote (fino a `base` esclusa)."""
+    if scritto is None:
+        return
+    scritto.unlink(missing_ok=True)
+    _togli_cartelle_vuote(scritto.parent, base)
+
+
+def _togli_cartelle_vuote(d: Path, base: Path) -> None:
+    while d != base and base in d.parents:
+        try:
+            d.rmdir()
+        except OSError:
+            break
+        d = d.parent
+
+
+def registra_file(caso, padre: int, riga: dict, scritto: Path | None, categoria, hashes, righe: list) -> None:
+    """Un file letto in flusso: se scritto su disco ha subito la sua sorgente e l'estratto, altrimenti la riga va in blocco."""
+    if scritto is None:
+        righe.append(riga)
+        return
+    sid = caso.cerca_sorgente(riga["percorso"], padre_id=padre)
+    if sid is None:
+        sid = caso.aggiungi_sorgente(**riga)
+    caso.salva_hash(sid, *hashes)
+    cat = {"sqlite": "sqlite", "wal": "sqlite_ausiliario"}.get(categoria, "testo")
+    caso.registra_estratto(sid, scritto, cat, scritto.stat().st_size, *hashes)
+
+
+def risolvi_doppioni(caso, padre: int, base: Path, dop: Doppioni, righe: list, stato: Stato) -> None:
+    for chiave, voci in dop.attesa.items():
+        reale = dop.reali.get(chiave)
+        for v in voci:
+            if reale is not None and stessa_cosa(reale, v["info"]):
+                _togli_file(v["scritto"], base)
+                if v["scritto"] is not None:
+                    stato.estratti -= 1
+                    stato.byte_estratti -= v["info"]["size"]
+                stato.alias_scartati += 1
+                stato.annotazioni.append((chiave, v["nome"]))
+                continue
+            if reale is not None:
+                stato.alias_diversi += 1
+            elif chiave in dop.hard:            # il nome reale è un hard link verso questo file: ne prende il nome
+                riga_link = dop.hard.pop(chiave)
+                if riga_link in righe:
+                    righe.remove(riga_link)
+                v["riga"].update(percorso=chiave, voce_mft=chiave[-240:])
+                if v["scritto"] is not None:
+                    nuovo = base / chiave
+                    nuovo.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(v["scritto"], nuovo)
+                    _togli_cartelle_vuote(v["scritto"].parent, base)
+                    v["scritto"] = nuovo
+                stato.annotazioni.append((chiave, v["nome"]))
+            registra_file(caso, padre, v["riga"], v["scritto"], v["categoria"], v["hashes"], righe)
+
+
 def da_archivio(caso, es, sorgente: Path, base: Path, padre: int, regex, stato: Stato, args):
     """Passata unica sul TAR in flusso. Restituisce l'elenco delle righe di `sorgente` da inserire."""
     righe: list[dict] = []
+    dop = Doppioni()
     try:
         with open(sorgente, "rb") as f:
             contatore = Contatore(f)
@@ -341,7 +433,13 @@ def da_archivio(caso, es, sorgente: Path, base: Path, padre: int, regex, stato: 
                     continue
                 stato.ultimo = nome
                 if m.issym() or m.islnk():
-                    righe.append(riga_sorgente(nome, padre, 0, m.mtime, (None, None, None), link=m.linkname))
+                    riga = riga_sorgente(nome, padre, 0, m.mtime, (None, None, None), link=m.linkname)
+                    righe.append(riga)
+                    if m.islnk():                    # hard link reale -> file letto sotto il nome alias
+                        chiave, e_alias = android.chiave_alias(nome)
+                        destinazione = nome_sicuro(m.linkname)
+                        if not e_alias and destinazione and android.chiave_alias(destinazione) == (chiave, True):
+                            dop.hard[chiave] = riga
                     continue
                 if not m.isfile():
                     continue
@@ -351,29 +449,36 @@ def da_archivio(caso, es, sorgente: Path, base: Path, padre: int, regex, stato: 
                 scritto, hashes, _n = tratta_file(nome, lettore.read, m.size, categoria, base, stato, args,
                                                   controllo=controllo)
                 riga = riga_sorgente(nome, padre, m.size, m.mtime, hashes, firma=firma_allegato(nome, stato.testa))
-                if scritto is not None:
-                    sid = caso.cerca_sorgente(nome, padre_id=padre)
-                    if sid is None:
-                        sid = caso.aggiungi_sorgente(**riga)
-                    caso.salva_hash(sid, *hashes)
-                    cat = {"sqlite": "sqlite", "wal": "sqlite_ausiliario"}.get(categoria, "testo")
-                    caso.registra_estratto(sid, scritto, cat, scritto.stat().st_size, *hashes)
-                else:
-                    righe.append(riga)
+                chiave, e_alias = android.chiave_alias(nome)
+                if android.sotto_alias(nome):
+                    info = {"sha256": hashes[2], "size": m.size, "mtime": int(m.mtime or 0)}
+                    if e_alias:
+                        dop.metti_in_attesa(chiave, {"nome": nome, "riga": riga, "scritto": scritto,
+                                                     "categoria": categoria, "hashes": hashes, "info": info})
+                        continue
+                    dop.ricorda(chiave, info)
+                registra_file(caso, padre, riga, scritto, categoria, hashes, righe)
     except Fermata as e:
         stato.fermato = str(e)
     except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, OSError) as e:
         stato.troncato = True
         es.avviso(f"archivio troncato o illeggibile dopo {stato.membri} membri (ultimo: {stato.ultimo}): "
                   f"{type(e).__name__}: {e}", dove="archivio")
+    risolvi_doppioni(caso, padre, base, dop, righe, stato)
     return righe
 
 
 def da_cartella(caso, es, sorgente: Path, padre: int, regex, stato: Stato, args):
     """Cartella già estratta: nessuna copia. Si registrano metadati e hash dei file che i parser non leggono."""
     righe: list[dict] = []
+    dop = Doppioni()
     for cartella, sotto, nomi in os.walk(sorgente, followlinks=False):
         sotto.sort()
+        for d in sotto:                                # collegamenti simbolici a cartelle (data/data -> user/0): non si seguono
+            pd = Path(cartella) / d
+            if pd.is_symlink():
+                righe.append(riga_sorgente(pd.relative_to(sorgente).as_posix(), padre, 0, pd.lstat().st_mtime,
+                                           (None, None, None), link=os.readlink(pd)))
         for nome_file in sorted(nomi):
             p = Path(cartella) / nome_file
             nome = p.relative_to(sorgente).as_posix()
@@ -410,8 +515,19 @@ def da_cartella(caso, es, sorgente: Path, padre: int, regex, stato: Stato, args)
             except OSError as e:
                 es.errore("file non leggibile", dove=nome, eccezione=e)
                 h = None
-            righe.append(riga_sorgente(nome, padre, st.st_size, st.st_mtime, _esadecimali(h),
-                                       firma=firma_allegato(nome, testa)))
+            hashes = _esadecimali(h)
+            riga = riga_sorgente(nome, padre, st.st_size, st.st_mtime, hashes, firma=firma_allegato(nome, testa))
+            if android.sotto_alias(nome):
+                chiave, e_alias = android.chiave_alias(nome)
+                info = {"sha256": hashes[2], "size": st.st_size, "mtime": int(st.st_mtime),
+                        "inode": (st.st_dev, st.st_ino)}
+                if e_alias:
+                    dop.metti_in_attesa(chiave, {"nome": nome, "riga": riga, "scritto": None, "categoria": None,
+                                                 "hashes": hashes, "info": info})
+                    continue
+                dop.ricorda(chiave, info)
+            righe.append(riga)
+    risolvi_doppioni(caso, padre, sorgente, dop, righe, stato)
     return righe
 
 
@@ -483,6 +599,15 @@ def principale(argv=None) -> int:
                 ingresso = base
             es.conta_ingresso(stato.membri)
             caso.aggiungi_sorgenti(righe)
+            for reale, alias in stato.annotazioni:
+                sid_reale = caso.cerca_sorgente(reale, padre_id=padre)
+                if sid_reale is not None:
+                    caso.imposta_attributo(sid_reale, "alias_percorso", alias)
+            if stato.alias_scartati or stato.alias_diversi:
+                es.avviso(f"{stato.alias_scartati} file sotto `data/data` (alias di `data/user/0`) con lo stesso "
+                          f"contenuto del file reale: registrati una volta sola"
+                          + (f"; {stato.alias_diversi} con contenuto diverso: tenuti entrambi"
+                             if stato.alias_diversi else ""), dove="archivio")
             if stato.fermato:
                 es.avviso(f"elaborazione interrotta: {stato.fermato}", dove="archivio")
             if stato.nomi_scartati:
@@ -534,6 +659,7 @@ def principale(argv=None) -> int:
                       "n_rifiutati": len(stato.rifiutati), "non_sqlite": stato.non_sqlite,
                       "usagestats_protobuf": stato.usagestats_protobuf,
                       "usagestats_non_validi": stato.usagestats_non_validi, "nomi_scartati": stato.nomi_scartati,
+                      "alias_scartati": stato.alias_scartati, "alias_diversi": stato.alias_diversi,
                       "troncato": stato.troncato, "fermato": stato.fermato, "parser": esiti}, ensure_ascii=False))
     return codice
 

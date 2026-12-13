@@ -124,7 +124,6 @@ class ProvaAbx(unittest.TestCase):
             "chiusura": S.Abx().start("a").end("b").fine(),
             "chiusura_vuota": b"ABX\x00\x10\x33\xff\xff\x00\x01x",
             "attributo_fuori": S.Abx().attr("x", "y").fine(),
-            "due_radici": S.Abx().start("a").end("a").start("b").end("b").fine(),
             "vuoto": S.Abx().fine(),
             "non_chiuso": S.Abx().start("a").fine(),
             "tipo_sconosciuto": b"ABX\x00\x10\x32\xff\xff\x00\x01a\xef\x00\x00\x0e",
@@ -132,6 +131,25 @@ class ProvaAbx(unittest.TestCase):
         for nome, dati in casi.items():
             with self.subTest(nome), self.assertRaises(android.ErroreFormato):
                 android.decodifica_abx(dati)
+
+    def test_piu_radici(self):
+        """Android 13: settings_*.xml chiude <settings> e scrive subito <namespaceHashes/> (due elementi di primo livello)."""
+        a = S.Abx().start("settings").attr("version", 1, "int")
+        a.start("setting").attr("name", "auto_time").attr("value", "1").end("setting").end("settings")
+        a.start("namespaceHashes").end("namespaceHashes")
+        dati = a.fine()
+        self.assertEqual(android.decodifica_abx(dati).tag, "settings")
+        self.assertEqual([r.tag for r in android.decodifica_abx_radici(dati)], ["settings", "namespaceHashes"])
+        with tempfile.TemporaryDirectory() as d:
+            r = android.leggi_xml(S.scrivi(Path(d) / "settings_global.xml", dati))
+            self.assertEqual([s.get("name") for s in r.iter("setting")], ["auto_time"])
+
+    def test_alias_percorsi(self):
+        self.assertEqual(android.chiave_alias("data/data/com.x/db"), ("data/user/0/com.x/db", True))
+        self.assertEqual(android.chiave_alias("data/user/0/com.x/db"), ("data/user/0/com.x/db", False))
+        self.assertEqual(android.chiave_alias("data/system/x"), ("data/system/x", False))
+        self.assertTrue(android.sotto_alias("data/data/a") and android.sotto_alias("data/user/0/a"))
+        self.assertFalse(android.sotto_alias("data/system/a"))
 
     def test_leggi_xml(self):
         with tempfile.TemporaryDirectory() as d:

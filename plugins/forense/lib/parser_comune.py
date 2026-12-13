@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import sys
 import tomllib
@@ -125,8 +126,50 @@ def trova_ingressi(radici: Sequence[str | os.PathLike], modelli: Sequence[str], 
         scelti = [p for rel, p in tutti if any(r.match(rel) for r in completi)]
         if not scelti and per_nome:
             scelti = [p for _rel, p in tutti if any(r.match(p.name) for r in solo_nome)]
-        trovati.extend(scelti)
+        trovati.extend(_senza_doppioni(radice, scelti))
     return sorted(set(trovati), key=lambda p: str(p).lower())
+
+
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while b := f.read(1 << 20):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _senza_doppioni(radice: Path, scelti: list[Path]) -> list[Path]:
+    """Toglie i file che sono lo stesso file letto due volte: un collegamento simbolico a un altro file scelto e, per i
+    percorsi Android `data/data/...` (alias di `data/user/0/...`), le copie e gli hard link con lo stesso contenuto.
+    Si tiene il percorso reale (`data/user/0`); una copia con contenuto diverso resta."""
+    import android
+    reali = {os.path.realpath(p) for p in scelti if not p.is_symlink()}
+    risultato = [p for p in scelti if not (p.is_symlink() and os.path.realpath(p) in reali)]
+    gruppi: dict[str, list[tuple[bool, Path]]] = {}
+    for p in risultato:
+        rel = p.relative_to(radice).as_posix()
+        chiave, e_alias = android.chiave_alias(rel)
+        if android.sotto_alias(rel):
+            gruppi.setdefault(chiave, []).append((e_alias, p))
+    scartati: set[Path] = set()
+    for membri in gruppi.values():
+        reale = [p for a, p in membri if not a]
+        if len(reale) != 1:
+            continue
+        r = reale[0]
+        st_r = os.stat(r)
+        sha_r = None
+        for a, p in membri:
+            if not a:
+                continue
+            st = os.stat(p)
+            if (st.st_dev, st.st_ino) == (st_r.st_dev, st_r.st_ino):
+                scartati.add(p)
+            elif st.st_size == st_r.st_size:
+                sha_r = sha_r or _sha256_file(r)
+                if _sha256_file(p) == sha_r:
+                    scartati.add(p)
+    return [p for p in risultato if p not in scartati]
 
 
 def ambito_da_ingressi(caso: casodb.Caso, ingressi: Sequence[str | os.PathLike]) -> str:

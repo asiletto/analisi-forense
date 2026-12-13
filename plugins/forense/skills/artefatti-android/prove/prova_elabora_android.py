@@ -62,7 +62,7 @@ def aggiungi(t: tarfile.TarFile, nome: str, dati: bytes, tipo=tarfile.REGTYPE, l
     ti = tarfile.TarInfo(nome)
     ti.type = tipo
     ti.mtime = S.S_2020
-    if tipo == tarfile.SYMTYPE:
+    if tipo in (tarfile.SYMTYPE, tarfile.LNKTYPE):
         ti.linkname = link
         t.addfile(ti)
     elif tipo == tarfile.DIRTYPE:
@@ -542,6 +542,184 @@ class ProvaElabora(unittest.TestCase):
             self.assertIsNone(E.ultima_riga_json("niente json qui"))
             self.assertIsNone(E.ultima_riga_json("{non valido"))
             self.assertEqual(E.ultima_riga_json("x\n{\"a\": 1}\n"), {"a": 1})
+
+
+def _db_bytes(destinazione: Path, fabbrica) -> bytes:
+    fabbrica(destinazione)
+    return destinazione.read_bytes()
+
+
+class ProvaAlias(unittest.TestCase):
+    """`data/data` alias di `data/user/0`: copia, hard link o collegamento simbolico, nei due ordini; dati SINTETICI."""
+
+    PKG = "com.android.providers.telephony/databases/mmssms.db"
+
+    def _contenuti(self, base: Path):
+        sms = _db_bytes(base / "m.db", S.mmssms)
+        altro = sms + b"\x00" * 4096          # contenuto diverso (stessa firma): resta separato
+        return sms, altro
+
+    def _tar(self, percorso: Path, membri) -> Path:
+        with tarfile.open(percorso, "w:gz") as t:
+            aggiungi(t, "data", b"", tarfile.DIRTYPE)
+            for nome, dati, tipo, link in membri:
+                aggiungi(t, nome, dati, tipo, link)
+        return percorso
+
+    def _esegui(self, base: Path, membri, extra=()):
+        tar = self._tar(base / "a.tar.gz", membri)
+        caso = base / "caso"
+        codice, riep = lancia(["--caso", str(caso), "--sorgente", str(tar), "--solo", "messaggi-android", *extra])
+        self.assertEqual(codice, 0)
+        c = casodb.apri(caso, sola_lettura=True)
+        try:
+            righe = {r["percorso"]: r for r in c.db.execute("SELECT * FROM sorgente WHERE tipo = 'file'")}
+            attr = {r[0]: r[1] for r in c.db.execute(
+                "SELECT s.percorso, a.valore FROM sorgente_attributo a JOIN sorgente s USING(sorgente_id) "
+                "WHERE a.nome = 'alias_percorso'")}
+            estratti = [r[0] for r in c.db.execute("SELECT percorso_locale FROM estratto")]
+        finally:
+            c.chiudi()
+        return riep, righe, attr, estratti
+
+    def test_copie_nei_due_ordini(self):
+        for ordine in ("alias_prima", "reale_prima"):
+            with self.subTest(ordine), tempfile.TemporaryDirectory() as d:
+                base = Path(d)
+                sms, _ = self._contenuti(base)
+                a = ("data/data/" + self.PKG, sms, tarfile.REGTYPE, "")
+                r = ("data/user/0/" + self.PKG, sms, tarfile.REGTYPE, "")
+                altri = [("data/data/com.esempio/files/x.txt", b"solo alias", tarfile.REGTYPE, "")]
+                riep, righe, attr, estratti = self._esegui(base, [a, r, *altri] if ordine == "alias_prima"
+                                                           else [r, a, *altri])
+                self.assertEqual(riep["parser"][0]["n_hit"], 9)             # i messaggi una volta sola
+                self.assertEqual(riep["alias_scartati"], 1)
+                self.assertEqual(riep["estratti"], 1)
+                self.assertEqual([e for e in estratti if "mmssms" in e], [f"estratti/A1/data/user/0/{self.PKG}"])
+                self.assertFalse((base / "caso" / "estratti" / "A1" / "data" / "data").exists())
+                self.assertEqual(attr, {"data/user/0/" + self.PKG: "data/data/" + self.PKG})
+                self.assertIn("data/data/com.esempio/files/x.txt", righe)         # alias senza reale: resta com'è
+
+    def test_contenuto_diverso_si_tengono_entrambi(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, altro = self._contenuti(base)
+            riep, righe, attr, estratti = self._esegui(base, [
+                ("data/data/" + self.PKG, altro, tarfile.REGTYPE, ""),
+                ("data/user/0/" + self.PKG, sms, tarfile.REGTYPE, "")])
+            self.assertEqual((riep["alias_scartati"], riep["alias_diversi"], riep["estratti"]), (0, 1, 2))
+            self.assertEqual(attr, {})
+            self.assertIn("data/data/" + self.PKG, righe)
+            self.assertIn("data/user/0/" + self.PKG, righe)
+            self.assertEqual(riep["parser"][0]["n_hit"], 18)
+
+    def test_hard_link_nei_due_versi(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, _ = self._contenuti(base)
+            # il reale è un hard link verso il file letto sotto l'alias: il file prende il nome reale
+            riep, righe, attr, estratti = self._esegui(base, [
+                ("data/data/" + self.PKG, sms, tarfile.REGTYPE, ""),
+                ("data/user/0/" + self.PKG, b"", tarfile.LNKTYPE, "data/data/" + self.PKG)])
+            self.assertEqual((riep["parser"][0]["n_hit"], riep["alias_scartati"], riep["estratti"]), (9, 0, 1))
+            self.assertEqual(attr, {"data/user/0/" + self.PKG: "data/data/" + self.PKG})
+            self.assertEqual(righe["data/user/0/" + self.PKG]["sha256"], hashlib.sha256(sms).hexdigest())
+            self.assertNotIn("data/data/" + self.PKG, righe)
+            self.assertTrue((base / "caso" / "estratti" / "A1" / "data" / "user" / "0" / self.PKG).is_file())
+            self.assertFalse((base / "caso" / "estratti" / "A1" / "data" / "data").exists())
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, _ = self._contenuti(base)
+            # l'alias è un hard link verso il reale: resta solo come riga di collegamento
+            riep, righe, attr, estratti = self._esegui(base, [
+                ("data/user/0/" + self.PKG, sms, tarfile.REGTYPE, ""),
+                ("data/data/" + self.PKG, b"", tarfile.LNKTYPE, "data/user/0/" + self.PKG)])
+            self.assertEqual((riep["parser"][0]["n_hit"], riep["alias_scartati"], riep["estratti"]), (9, 0, 1))
+            self.assertEqual(righe["data/data/" + self.PKG]["collegamento_a"], "data/user/0/" + self.PKG)
+
+    def test_collegamento_simbolico_di_cartella(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, _ = self._contenuti(base)
+            riep, righe, attr, estratti = self._esegui(base, [
+                ("data/user/0/" + self.PKG, sms, tarfile.REGTYPE, ""),
+                ("data/data", b"", tarfile.SYMTYPE, "/data/user/0")])
+            self.assertEqual((riep["parser"][0]["n_hit"], riep["alias_scartati"]), (9, 0))
+            self.assertEqual(righe["data/data"]["collegamento_a"], "/data/user/0")
+
+    def test_senza_hash_e_troncato(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, _ = self._contenuti(base)
+            riep, righe, attr, estratti = self._esegui(base, [
+                ("data/data/" + self.PKG, sms, tarfile.REGTYPE, ""),
+                ("data/data/com.esempio/a.bin", b"MZ" + b"1" * 10, tarfile.REGTYPE, ""),
+                ("data/user/0/com.esempio/a.bin", b"MZ" + b"1" * 10, tarfile.REGTYPE, ""),
+                ("data/user/0/" + self.PKG, sms, tarfile.REGTYPE, "")], extra=["--senza-hash"])
+            self.assertEqual(riep["alias_scartati"], 2)          # stessa dimensione e data
+            self.assertEqual(attr["data/user/0/com.esempio/a.bin"], "data/data/com.esempio/a.bin")
+            self.assertEqual(riep["parser"][0]["n_hit"], 9)
+
+    def test_cartella_con_alias(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            sms, altro = self._contenuti(base)
+            # 1) data/data collegamento simbolico di cartella a user/0: non si segue due volte
+            src = base / "s1" / "data"
+            S.scrivi(src / "user" / "0" / self.PKG, sms)
+            S.scrivi(src / "user" / "0" / "com.esempio" / "a.bin", b"MZ1")
+            os.symlink("user/0", src / "data")
+            codice, riep = lancia(["--caso", str(base / "c1"), "--sorgente", str(base / "s1"), "--solo",
+                                   "messaggi-android"])
+            self.assertEqual((codice, riep["parser"][0]["n_hit"]), (0, 9))
+            c = casodb.apri(base / "c1", sola_lettura=True)
+            try:
+                self.assertEqual(c.db.execute("SELECT collegamento_a FROM sorgente WHERE percorso = 'data/data'")
+                                 .fetchone()[0], "user/0")
+            finally:
+                c.chiudi()
+            # 2) copia vera, hard link e file con contenuto diverso
+            src = base / "s2" / "data"
+            S.scrivi(src / "user" / "0" / self.PKG, sms)
+            S.scrivi(src / "data" / self.PKG, sms)                                       # copia
+            S.scrivi(src / "user" / "0" / "com.esempio" / "a.bin", b"MZ1")
+            os.makedirs(src / "data" / "com.esempio")
+            os.link(src / "user" / "0" / "com.esempio" / "a.bin", src / "data" / "com.esempio" / "a.bin")  # hard link
+            S.scrivi(src / "user" / "0" / "com.esempio" / "b.bin", b"MZ2")
+            S.scrivi(src / "data" / "com.esempio" / "b.bin", b"MZ3")                         # diverso
+            S.scrivi(src / "data" / "com.esempio" / "c.bin", b"MZ4")                         # solo alias
+            codice, riep = lancia(["--caso", str(base / "c2"), "--sorgente", str(base / "s2"), "--solo",
+                                   "messaggi-android"])
+            self.assertEqual((codice, riep["parser"][0]["n_hit"], riep["alias_scartati"], riep["alias_diversi"]),
+                             (0, 9, 1, 1))
+            c = casodb.apri(base / "c2", sola_lettura=True)
+            try:
+                percorsi = {r[0] for r in c.db.execute("SELECT percorso FROM sorgente WHERE tipo = 'file'")}
+                self.assertEqual(percorsi, {"data/user/0/com.esempio/a.bin", "data/user/0/com.esempio/b.bin",
+                                            "data/data/com.esempio/b.bin", "data/data/com.esempio/c.bin"})
+            finally:
+                c.chiudi()
+            # 3) cartella con collegamento simbolico a un file e senza hash
+            S.scrivi(base / "s3" / "data" / "user" / "0" / self.PKG, sms)
+            os.makedirs(base / "s3" / "data" / "data" / "com.android.providers.telephony" / "databases")
+            os.symlink(base / "s3" / "data" / "user" / "0" / self.PKG, base / "s3" / "data" / "data" / self.PKG)
+            codice, riep = lancia(["--caso", str(base / "c3"), "--sorgente", str(base / "s3"), "--solo",
+                                   "messaggi-android", "--senza-hash"])
+            self.assertEqual((codice, riep["parser"][0]["n_hit"]), (0, 9))
+            # 4) hard link vero tra i due nomi, letto dal parser
+            S.scrivi(base / "s4" / "data" / "user" / "0" / self.PKG, sms)
+            os.makedirs(base / "s4" / "data" / "data" / "com.android.providers.telephony" / "databases")
+            os.link(base / "s4" / "data" / "user" / "0" / self.PKG, base / "s4" / "data" / "data" / self.PKG)
+            codice, riep = lancia(["--caso", str(base / "c4"), "--sorgente", str(base / "s4"), "--solo",
+                                   "messaggi-android"])
+            self.assertEqual((codice, riep["parser"][0]["n_hit"]), (0, 9))
+
+    def test_funzioni(self):
+        self.assertTrue(E.stessa_cosa({"sha256": "a", "size": 1}, {"sha256": "a", "size": 1}))
+        self.assertFalse(E.stessa_cosa({"sha256": "a", "size": 1}, {"sha256": "b", "size": 1}))
+        self.assertTrue(E.stessa_cosa({"sha256": None, "size": 1, "mtime": 5}, {"sha256": None, "size": 1, "mtime": 5}))
+        self.assertTrue(E.stessa_cosa({"inode": (1, 2), "size": 1}, {"inode": (1, 2), "size": 9}))
+        E._togli_file(None, Path("/x"))
 
 
 if __name__ == "__main__":
