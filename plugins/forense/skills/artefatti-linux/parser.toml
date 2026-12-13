@@ -1,0 +1,117 @@
+# Registro dei parser della skill artefatti-linux (dischi Linux ext*).
+#
+# Stesso contratto di artefatti-windows (vedi lib/CONTRATTO-PARSER.md): l'orchestratore
+# elabora.py legge questo file, estrai-sistema usa i campi `ingresso` per sapere quali
+# file copiare dall'immagine. I parser Linux scattano solo se i loro file esistono: su un
+# disco Windows restano "senza ingresso" (innocuo), e viceversa.
+#
+# Gruppo degli artefatti di sistema: "Operating System". Dove esiste un nome di tipo
+# consolidato nel settore lo si usa (es. "User Accounts"), altrimenti un nome in italiano
+# con gruppo "Nostri".
+
+[[parser]]
+nome = "account-linux"
+script = "scripts/account.py"
+descrizione = "Account e gruppi locali: /etc/passwd, group, shadow, gshadow, sudoers e sudoers.d. Un hit per utente (UID/GID, home, shell, stato password, algoritmo hash, privilegi sudo, gruppi) e uno per gruppo"
+ingresso = [
+  "etc/passwd",
+  "etc/group",
+  "etc/shadow",
+  "etc/gshadow",
+  "etc/sudoers",
+  "etc/sudoers.d/*",
+]
+tipi = ["User Accounts", "Gruppi locali Linux"]
+
+[[parser]]
+nome = "journal-systemd"
+script = "scripts/journal.py"
+descrizione = "Voci del journal binario di systemd: un hit per voce (data/ora UTC, priorità, unità, processo, PID, host, messaggio). Cammina le entry array; decodifica payload XZ e LZ4; ZSTD segnalato"
+ingresso = [
+  "var/log/journal/**/*.journal",
+  "run/log/journal/**/*.journal",
+]
+tipi = ["Journal di systemd"]
+
+[[parser]]
+nome = "storia-shell"
+script = "scripts/storia_shell.py"
+descrizione = "Cronologie della shell (~/.bash_history, .zsh_history, .python_history, ...): un hit per comando, con utente, shell e, se presente nella fonte, data/ora"
+ingresso = [
+  "home/*/.bash_history", "home/*/.zsh_history", "home/*/.sh_history", "home/*/.ash_history",
+  "home/*/.python_history", "home/*/.node_repl_history", "home/*/.mysql_history", "home/*/.psql_history",
+  "root/.bash_history", "root/.zsh_history", "root/.sh_history", "root/.python_history", "root/.mysql_history",
+]
+tipi = ["Bash History", "Cronologia shell"]
+
+[[parser]]
+nome = "accessi-linux"
+script = "scripts/accessi.py"
+descrizione = "Accessi e sessioni dai log binari utmp/wtmp/btmp/lastlog: un hit per record (tipo evento, utente, terminale, host remoto, IP, PID, data/ora UTC, esito)"
+ingresso = [
+  "var/log/wtmp", "var/log/wtmp.?", "var/log/btmp", "var/log/btmp.?",
+  "var/run/utmp", "run/utmp", "var/log/lastlog",
+]
+tipi = ["Accessi al sistema"]
+
+[[parser]]
+nome = "cron-linux"
+script = "scripts/cron.py"
+descrizione = "Attività pianificate di cron: /etc/crontab, /etc/cron.d/*, crontab degli utenti (/var/spool/cron/**) e politiche cron.allow/cron.deny. Un hit per voce pianificata o per utente elencato"
+ingresso = [
+  "etc/crontab", "etc/cron.d/*",
+  "var/spool/cron/crontabs/*", "var/spool/cron/*",
+  "etc/cron.allow", "etc/cron.deny",
+]
+tipi = ["Scheduled Tasks", "Politica cron"]
+
+[[parser]]
+nome = "persistenza-linux"
+script = "scripts/persistenza.py"
+descrizione = "Elementi di avvio e persistenza: unità systemd in /etc (service/timer/socket/path), unità utente, abilitazioni (*.wants), file .desktop di autostart, rc.local e ld.so.preload. Un hit per elemento"
+ingresso = [
+  "etc/systemd/system/**", "etc/systemd/user/**",
+  "home/*/.config/systemd/user/**", "root/.config/systemd/user/**",
+  "home/*/.config/autostart/*.desktop", "root/.config/autostart/*.desktop",
+  "etc/xdg/autostart/*.desktop",
+  "etc/rc.local", "etc/ld.so.preload",
+]
+tipi = ["Startup Items"]
+
+[[parser]]
+nome = "pacchetti-linux"
+script = "scripts/pacchetti.py"
+descrizione = "Pacchetti software (Debian/Ubuntu): inventario installato da /var/lib/dpkg/status e attività (installazioni/rimozioni/aggiornamenti) da /var/log/dpkg.log e /var/log/apt/history.log, con data/ora"
+richiede_fuso = true
+ingresso = [
+  "var/lib/dpkg/status",
+  "var/log/dpkg.log", "var/log/dpkg.log.?",
+  "var/log/apt/history.log",
+]
+tipi = ["Installed Programs", "Attività pacchetti"]
+
+[[parser]]
+nome = "rete-sistema"
+script = "scripts/rete.py"
+descrizione = "Identità del sistema (os-release, hostname, machine-id) e configurazione di rete (interfacce ifupdown/systemd-networkd/netplan, /etc/hosts, resolv.conf). Un hit per informazione"
+ingresso = [
+  "etc/os-release", "usr/lib/os-release", "lib/os-release", "etc/hostname", "etc/machine-id", "etc/debian_version",
+  "etc/hosts", "etc/resolv.conf",
+  "etc/network/interfaces", "etc/network/interfaces.d/*",
+  "etc/systemd/network/*.network",
+  "etc/netplan/*.yaml", "etc/netplan/*.yml",
+]
+tipi = ["OS Information", "Network Interfaces"]
+
+[[parser]]
+nome = "recenti-cestino"
+script = "scripts/recenti.py"
+descrizione = "Cestino XDG (file eliminati: percorso originale e data di eliminazione dai .trashinfo) e documenti recenti (recently-used.xbel). Un hit per voce"
+richiede_fuso = true
+ingresso = [
+  "home/*/.local/share/Trash/info/*.trashinfo",
+  "root/.local/share/Trash/info/*.trashinfo",
+  "home/*/.local/share/recently-used.xbel",
+  "root/.local/share/recently-used.xbel",
+]
+tipi = ["Trash", "Recent Files"]

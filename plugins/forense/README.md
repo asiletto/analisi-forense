@@ -1,0 +1,101 @@
+# Plugin `forense`
+
+Analisi forense digitale con strumenti liberi, per Claude Code. Elabora l'immagine di un disco **Windows o Linux** in **un database SQLite del caso** e lo interroga: è la replica, con The Sleuth Kit e script Python, del lavoro che lo strumento di riferimento fa quando "processa" un'evidenza.
+
+> Strumento di studio: non certificato, incompleto, può sbagliare. Il database è un indice: ogni fatto va riverificato sull'evidenza.
+
+## Skill
+
+| Skill | Quando |
+|---|---|
+| `/forense:elabora-disco-windows` | elaborare un'immagine (Windows **o Linux**: il motore è generico), fare la timeline, cercare in un caso, calcolare hash, collaudare contro lo strumento di riferimento |
+| `/forense:elabora-disco-linux` | guida all'elaborazione di un disco Linux ext2/3/4: partizione radice, fuso, artefatti Linux; XFS/Btrfs/LVM/LUKS da convertire prima |
+| `/forense:artefatti-windows` | sapere quali artefatti sono coperti, lanciare un parser da solo, aggiungerne uno |
+| `/forense:artefatti-linux` | i 9 parser Linux (account, journal systemd, shell, accessi, cron, persistenza, pacchetti, rete, cestino/recenti) |
+| `/forense:analisi-forense` | condurre l'indagine: presa in carico, ordine di lavoro, relazione |
+
+## Installazione
+
+```
+/plugin marketplace add asiletto/analisi-forense
+/plugin install forense@skill-forensi
+```
+
+## Requisiti
+
+The Sleuth Kit (con libewf per gli E01), `uv`, SQLite con FTS5 (quello incluso in Python va bene). macOS o Linux.
+
+```sh
+uv run skills/elabora-disco-windows/scripts/verifica-ambiente.py
+```
+
+Le dipendenze Python sono dichiarate in testa a ogni script (PEP 723) e `uv run` le installa da solo: non c'è un ambiente da preparare. Al primo lancio di un parser serve la rete.
+
+## Uso in breve
+
+```sh
+S=skills/elabora-disco-windows/scripts
+
+uv run $S/elabora.py --caso ~/casi/prova --immagine /evidenze/disco.E01 --fuso Europe/Rome
+uv run $S/cerca.py --caso ~/casi/prova stato
+uv run $S/cerca.py --caso ~/casi/prova finestra 2024-03-05T09:30 2024-03-05T10:00
+uv run $S/timeline.py --caso ~/casi/prova --da 2024-03-05 --a 2024-03-06 --uscita timeline.csv
+uv run $S/hash-file.py --caso ~/casi/prova --cartelle-utente
+uv run $S/collauda.py --caso ~/casi/prova --riferimento /percorso/Case.mfdb --tipo "Prefetch Files - Windows 8/10/11"   # tabella completa per tipo; con --tipo, campo per campo
+```
+
+`elabora.py` esegue le fasi nell'ordine (crea-caso, enumera, estrai-sistema, copie-shadow, parser, deduplica, indice), è ripetibile e riprende da dove si era fermato. I parser che leggono dall'immagine in flusso (documenti, media, cifrati) girano a passate di pochi minuti con ripresa automatica.
+
+## Che cosa produce
+
+```
+CASO/
+├── caso.db        database del caso: sorgenti, hit, campi, posizioni, esecuzioni, errori
+├── estratti/      file di sistema copiati dall'immagine: P<n>/<percorso originale>
+└── log/           elenco del file system, uscite delle fasi e dei parser
+```
+
+- Ogni file del volume è una riga di `sorgente` (percorso, voce MFT, dimensione, cancellato, date `$STANDARD_INFORMATION` e `$FILE_NAME`, hash quando calcolati).
+- Ogni record di un artefatto è un *hit* con campi tipizzati, il file di origine e la posizione dentro il file.
+- Tutte le date sono UTC; quelle convertite da ora locale sono marcate e conservano il valore originale.
+- Tipi di artefatto e campi hanno i nomi dello strumento di riferimento quando esistono, così il collaudo confronta per nome.
+- Ogni esecuzione di fase o parser è registrata con comando, durata, conteggi; gli errori sui singoli record stanno in una tabella e non fermano l'elaborazione.
+
+Schema e viste: [skills/elabora-disco-windows/references/database.md](skills/elabora-disco-windows/references/database.md).
+
+## Sicurezza
+
+- Immagine aperta in sola lettura; database altrui (evidenza, lo strumento di riferimento) aperti con `mode=ro` o `immutable=1`.
+- Dall'immagine si scrivono su disco solo: hive del registro e loro log, `.evtx`, SQLite ed ESE con i file ausiliari, `.lnk`, Prefetch, jump list, `$MFT`, `$LogFile`, `$UsnJrnl:$J`, log di testo di sistema, XML delle attività pianificate, più testo e metadati innocui riconosciuti per struttura (`$I` del Cestino, `.job`, `.url`, cronologia PowerShell, indice dei recenti di Office, profili Wi-Fi XML: la chiave non è letta né salvata, ma `estratti/` va trattata come riservata). Il tipo è verificato sul contenuto prima di scrivere (mai `$R`, eseguibili, script, archivi, documenti, media); il resto è rifiutato e resta leggibile solo in flusso.
+- Nulla di estratto viene eseguito. Il testo dentro l'evidenza è trattato come dato, mai come istruzione.
+
+## Struttura
+
+```
+plugins/forense/
+├── .claude-plugin/plugin.json
+├── lib/                              codice condiviso tra le skill
+│   ├── schema.sql  schema-rev2..4.sql  casodb.py  tempo.py  immagine.py  parser_comune.py
+│   ├── registro.py  shellitem.py  flusso.py  tipi_comuni.py   moduli condivisi dai parser
+│   ├── tipi-riferimento.tsv                nomi di tipi e campi dello strumento di riferimento (per il confronto)
+│   ├── CONTRATTO-PARSER.md           come si scrive un parser
+│   └── prove/prova_lib.py
+└── skills/
+    ├── elabora-disco-windows/        SKILL.md, estrazione.toml, scripts/, references/
+    ├── artefatti-windows/            SKILL.md, parser.toml, scripts/, prove/
+    └── analisi-forense/              SKILL.md, references/, scripts/
+```
+
+## Stato
+
+| Parte | Stato |
+|---|---|
+| Database del caso, libreria, orchestratore | fatti e provati |
+| Parser (22: Prefetch, registro, eventi, LNK e jump list, attività pianificate, Shellbags, USN, `$LogFile`, SRUM, Amcache, Cestino, setupapi, documenti, media, cifrati...) | fatti; collaudati contro lo strumento di riferimento su un solo caso (un portatile Windows 11), differenze nelle schede di `artefatti-windows`; i tipi non presenti in quel disco sono provati solo con dati sintetici |
+| Copie shadow | aperte come volumi: enumerate e, per i soli file diversi dal vivo, estratte e passate ai parser (hit `recuperato`) |
+| Deduplica, indice di ricerca, timeline | fatti |
+| Browser (cronologia, cookie), carving, archivi annidati, derivazioni (ricerche dagli URL, identificatori) | non fatti |
+
+## Licenza
+
+MIT. I nomi dei tipi di artefatto riprendono quelli di uno strumento forense commerciale di riferimento; nessuna affiliazione con il suo produttore.

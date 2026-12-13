@@ -1,0 +1,264 @@
+# Registro dei parser della skill artefatti-windows.
+#
+# L'orchestratore (elabora-disco-windows) legge questo file: per aggiungere un parser
+# basta aggiungere una voce qui e lo script in scripts/. Nessun altro file va toccato.
+# Anche `estrai-sistema` legge il campo `ingresso` per sapere quali file copiare.
+#
+# Campi di ogni voce [[parser]]:
+#   nome         identificativo breve, minuscolo con trattini; unico in tutto il plugin
+#   script       percorso dello script, relativo a questa cartella
+#   descrizione  una riga: che cosa legge e che cosa produce
+#   ingresso     modelli di percorso dei file letti, dalla radice del volume
+#                ('*' senza '/', '?', '**/' zero o più cartelle, '{a,b}' alternative; maiuscole indifferenti)
+#   tipi         nomi dei tipi di artefatto prodotti (nome dello strumento di riferimento quando esiste)
+#   attivo       facoltativo, predefinito true; false = l'orchestratore lo salta
+#   dopo         facoltativo: nomi di parser che devono essere eseguiti prima di questo
+#   ausiliari    facoltativo: modelli di file letti insieme a quelli di `ingresso` ma che NON fanno scattare il parser
+#                (es. `$MFT` per il journal USN). Il parser li riceve in `args.ausiliari`, non in `file`;
+#                `estrai-sistema` li copia come gli altri
+#   flusso       facoltativo, predefinito false; true = parser "in flusso": legge dall'immagine (icat in memoria), non da
+#                estratti/; `ingresso` può essere vuoto; riceve --caso e --partizione (non --ingresso) e un ambito
+#                predefinito suo; ha --minuti/--riprendi e riporta `completo` nel riepilogo: l'orchestratore lo rilancia
+#                finché non ha finito. Mai su copie shadow
+#   richiede_fuso  facoltativo, predefinito false; true = il parser converte date locali con il fuso della macchina: l'orchestratore
+#                lo ricava dal registro (parser registro-sistema) e lo scrive nel caso prima di lanciarlo
+#
+# Regole complete: lib/CONTRATTO-PARSER.md
+
+[[parser]]
+nome = "prefetch"
+script = "scripts/prefetch.py"
+descrizione = "File Prefetch (Windows/Prefetch/*.pf): programmi eseguiti, conteggio, ultime otto esecuzioni, volumi, file caricati"
+ingresso = ["Windows/Prefetch/*.pf"]
+tipi = ["Prefetch Files - Windows 8/10/11", "Prefetch Files - Windows XP/Vista/7"]
+
+[[parser]]
+nome = "collegamenti"
+script = "scripts/collegamenti.py"
+descrizione = "Collegamenti .lnk, jump list (AutomaticDestinations con DestList, CustomDestinations) e cartelle di avvio (Startup)"
+ingresso = [
+  "**/*.lnk",
+  "Users/*/AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations/*.automaticDestinations-ms",
+  "Users/*/AppData/Roaming/Microsoft/Windows/Recent/CustomDestinations/*.customDestinations-ms",
+]
+tipi = ["LNK Files", "Jump Lists", "Startup Items"]
+
+[[parser]]
+nome = "registro-utente"
+script = "scripts/registro_utente.py"
+descrizione = "Hive per utente (NTUSER.DAT, UsrClass.dat, profili Default e di servizio): UserAssist, MUICache, RecentDocs, ComDlg32, FeatureUsage, TypedURLs, Run/RunOnce utente, TypedPaths, WordWheelQuery, RunMRU, unità di rete, MountPoints2, Office MRU, accesso remoto"
+ingresso = [
+  "Users/*/NTUSER.DAT",
+  "Users/*/AppData/Local/Microsoft/Windows/UsrClass.dat",
+  "Documents and Settings/*/NTUSER.DAT",
+  "Documents and Settings/*/Local Settings/Application Data/Microsoft/Windows/UsrClass.dat",
+  "Windows/ServiceProfiles/*/NTUSER.DAT",
+  "Windows/ServiceProfiles/*/AppData/Local/Microsoft/Windows/UsrClass.dat",
+  "Windows/System32/config/systemprofile/NTUSER.DAT",
+]
+tipi = [
+  "UserAssist", "MUICache", "MRU Recent Files And Folders", "MRU Opened/Saved Files", "MRU Folder Access",
+  "Feature Usage", "Internet Explorer Typed URLs", "Startup Items",
+  "Percorsi digitati in Esplora file (TypedPaths)", "Ricerche in Esplora file (WordWheelQuery)",
+  "Finestra Esegui (RunMRU)", "Unità di rete mappate", "MountPoints2", "Office - Documenti recenti",
+  "Accesso remoto - Impostazioni utente",
+]
+
+[[parser]]
+nome = "eventi"
+script = "scripts/eventi.py"
+descrizione = "Registri eventi .evtx (tutti i blocchi, anche quelli non contati dall'intestazione): un hit per record con i dati del corpo in JSON, più i sotto-tipi dello strumento di riferimento e quelli nostri (RDP, 4672, 4688, PowerShell, cancellazione log...) come hit derivati"
+ingresso = [
+  "Windows/System32/winevt/Logs/*.evtx",
+  "Windows/SystemTemp/*.evtx",
+]
+tipi = [
+  "Windows Event Logs",
+  "Windows Event Logs - User Events", "Windows Event Logs - Service Events", "Windows Event Logs - Networking Events",
+  "Windows Event Logs - User PNP Events", "Windows Event Logs - System Events", "Windows Event Logs - Storage Device Events",
+  "Windows Event Logs - Script Events",
+  "Eventi - Desktop remoto (RDP)", "Eventi - Privilegi speciali", "Eventi - Enumerazione di account e gruppi",
+  "Eventi - Creazione di processi", "Eventi - PowerShell", "Eventi - Cancellazione dei registri eventi",
+  "Eventi - Avvio e arresto del sistema", "Eventi - Attività pianificate", "Eventi - Windows Defender",
+  "Eventi - Cambio dell'ora di sistema", "Eventi - Wi-Fi e profili di rete", "Eventi - Installazione di programmi",
+]
+
+[[parser]]
+nome = "attivita-pianificate"
+script = "scripts/attivita_pianificate.py"
+descrizione = "Attività pianificate: XML di Windows/System32/Tasks (autore, trigger, azioni, utente, stato) e vecchi .job"
+ingresso = ["Windows/System32/Tasks/**", "Windows/SysWOW64/Tasks/**", "Windows/Tasks/*.job"]
+tipi = ["Scheduled Tasks"]
+richiede_fuso = true
+dopo = ["registro-sistema"]
+
+[[parser]]
+nome = "shellbags"
+script = "scripts/shellbags.py"
+descrizione = "Shellbags (BagMRU e Bags) di UsrClass.dat e NTUSER.DAT: cartelle visualizzate in Esplora file, con decodifica degli elementi shell, date FAT, riferimento MFT e modo di visualizzazione"
+ingresso = [
+  "Users/*/NTUSER.DAT",
+  "Users/*/AppData/Local/Microsoft/Windows/UsrClass.dat",
+  "Documents and Settings/*/NTUSER.DAT",
+  "Documents and Settings/*/Local Settings/Application Data/Microsoft/Windows/UsrClass.dat",
+  "Windows/ServiceProfiles/*/NTUSER.DAT",
+  "Windows/ServiceProfiles/*/AppData/Local/Microsoft/Windows/UsrClass.dat",
+]
+tipi = ["Shellbags"]
+
+[[parser]]
+nome = "pca"
+script = "scripts/pca.py"
+descrizione = "Assistente compatibilità programmi di Windows 11 (appcompat/pca): PcaAppLaunchDic.txt e PcaGeneralDb*.txt, ultime esecuzioni di programmi"
+ingresso = ["Windows/appcompat/pca/*.txt"]
+tipi = ["Program Compatibility Assistant Records"]
+
+[[parser]]
+nome = "app-sistema"
+script = "scripts/app_sistema.py"
+descrizione = "Cronologia attività, Centro notifiche (anche record residui), log di Defender, PCA su file di testo, Preferiti .url, cronologia PowerShell, elementi recenti di Office"
+ingresso = [
+  "Users/*/AppData/Local/ConnectedDevicesPlatform/*/ActivitiesCache.db{,-wal,-shm}",
+  "Users/*/AppData/Local/Microsoft/Windows/Notifications/wpndatabase.db{,-wal,-shm}",
+  "ProgramData/Microsoft/Windows Defender/Support/MP*.log",
+  "ProgramData/Microsoft/Windows Defender/Scans/History/Service/*.log",
+  "Windows/appcompat/pca/Pca*.txt",
+  "Users/*/Favorites/**/*.url",
+  "Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+  "Users/*/AppData/Roaming/Microsoft/Office/Recent/index.dat",
+]
+tipi = [
+  "Windows Timeline Activity", "Windows Notification Center", "Windows Defender Logs",
+  "Program Compatibility Assistant Records", "Internet Explorer Favorites",
+  "Defender - Telemetria dei processi", "Defender - Eventi del log",
+  "Cronologia comandi PowerShell", "Elementi recenti di Office",
+]
+
+# ---- area ntfs-sistema: journal USN, $LogFile, volumi, SRUM, Amcache, Cestino, residui dell'$MFT ----
+
+[[parser]]
+nome = "usn"
+script = "scripts/usn.py"
+descrizione = "Journal USN ($Extend/$UsnJrnl:$J, record v2/v3): un hit per record con nome, percorso completo, motivi, attributi, ora; $MFT per riconoscere le voci madri riusate"
+ingresso = ["$Extend/$UsnJrnl:$J"]
+ausiliari = ["$MFT"]
+tipi = ["Journal USN"]
+
+[[parser]]
+nome = "logfile"
+script = "scripts/logfile.py"
+descrizione = "$LogFile di NTFS: operazioni sui file (creazione, cancellazione, rinomina, spostamento, modifica) ricostruite dalle transazioni, con nomi, date, USN"
+ingresso = ["$LogFile"]
+tipi = ["$LogFile Analysis"]
+
+[[parser]]
+nome = "volume"
+script = "scripts/volume.py"
+descrizione = "Informazioni sui volumi: file system, seriale, geometria, cluster totali e liberi (settore d'avvio e $Bitmap letti in flusso; $MFT solo come innesco)"
+ingresso = ["$MFT"]
+tipi = ["File System Information"]
+
+[[parser]]
+nome = "srum"
+script = "scripts/srum.py"
+descrizione = "SRUM (Windows/System32/sru/SRUDB.dat, ESE): uso della rete e delle applicazioni, connessioni, energia, cronologia delle applicazioni; utenti dal registro SOFTWARE"
+ingresso = ["Windows/System32/sru/SRUDB.dat"]
+ausiliari = ["Windows/System32/config/SOFTWARE{,.LOG1,.LOG2}"]
+tipi = ["SRUM - Uso della rete", "SRUM - Connessioni di rete", "SRUM - Uso delle applicazioni", "SRUM - Energia", "SRUM - Cronologia delle applicazioni", "SRUM - Utilizzo (vfuprov)"]
+
+[[parser]]
+nome = "amcache"
+script = "scripts/amcache.py"
+descrizione = "Amcache.hve: file inventariati (SHA-1, percorso, editore se presenti), applicazioni, driver"
+ingresso = ["Windows/appcompat/Programs/Amcache.hve{,.LOG1,.LOG2}"]
+tipi = ["Amcache - File", "Amcache - Applicazioni", "Amcache - Driver"]
+
+[[parser]]
+nome = "cestino"
+script = "scripts/cestino.py"
+descrizione = "Cestino ($Recycle.Bin/<SID>/$I*, formati 1 e 2): percorso originale, dimensione, data di cancellazione, collegamento al $R; i $I sono letti in flusso se non estratti"
+ingresso = ["$Recycle.Bin/*/$I*", "$MFT"]
+tipi = ["Cestino"]
+
+[[parser]]
+nome = "mft-residui"
+script = "scripts/mft_residui.py"
+descrizione = "Residui dell'$MFT: voci non allocate con nome e date, voci con date $SI/$FN discordanti"
+ingresso = ["$MFT"]
+tipi = ["MFT - Voci non allocate", "MFT - Date discordanti"]
+
+[[parser]]
+nome = "setupapi"
+script = "scripts/setupapi.py"
+descrizione = "Log di installazione dei dispositivi (Windows/INF/setupapi*.log): installazioni di dispositivi USB e driver con ora locale convertita in UTC"
+ingresso = ["Windows/INF/setupapi*.log"]
+tipi = ["Installazione dispositivi (setupapi)"]
+richiede_fuso = true
+dopo = ["registro-sistema"]
+
+# --- famiglia "in flusso" (documenti, media, cifrati): leggono dall'immagine, non da estratti/ ---
+# `flusso = true`: nessun file d'ingresso. Questi parser scelgono i file nella tabella `sorgente` (ambito predefinito:
+# cartelle utente fuori da AppData, radici, pubbliche, Cestino, cancellati; allargabile con le loro opzioni) e li leggono con
+# icat in memoria: documenti e media non si possono copiare su disco. L'orchestratore li lancia con --caso e --partizione,
+# a passate da `--minuti-flusso` minuti con --riprendi, finche' il riepilogo dice completo = true. Lancio a mano:
+#   uv run skills/artefatti-windows/scripts/documenti.py --caso CASO [--partizione P3] [--tutto-il-volume --minuti 9 --riprendi]
+[[parser]]
+nome = "documenti"
+script = "scripts/documenti.py"
+descrizione = "Documenti Word, Excel, PowerPoint (OOXML e 97-2003), PDF, RTF, testo: metadati, hash, avvisi, estratto di testo; in flusso dall'immagine"
+ingresso = []
+flusso = true
+dopo = ["archivi"]     # dopo l'apertura degli archivi: così trova anche i documenti dentro gli archivi (membri registrati in `sorgente`)
+tipi = ["Microsoft Word Documents", "Microsoft Excel Documents", "Microsoft PowerPoint Documents", "PDF Documents", "RTF Documents", "Text Documents"]
+
+[[parser]]
+nome = "media"
+script = "scripts/media.py"
+descrizione = "Immagini, video e audio: tipo dalla firma, dimensioni, EXIF, durata, codec, hash; in flusso dall'immagine"
+ingresso = []
+flusso = true
+dopo = ["archivi"]     # dopo l'apertura degli archivi: così trova anche i media dentro gli archivi
+tipi = ["Pictures", "Videos", "Audio"]
+
+[[parser]]
+nome = "cifrati"
+script = "scripts/cifrati.py"
+descrizione = "File cifrati riconosciuti dalla struttura (euristica marcata) e strumenti di cifratura/anti-forensics da tabella; in flusso dall'immagine"
+ingresso = []
+flusso = true
+dopo = ["registro-programmi", "prefetch", "archivi"]   # anche dopo archivi: trova gli strumenti/file cifrati dentro gli archivi
+tipi = ["Encrypted Files", "Encryption / Anti-forensics Tools"]
+
+# --- famiglia "registro di sistema" (hive SYSTEM, SOFTWARE, SAM, NTUSER.DAT, UsrClass.dat) ---
+[[parser]]
+nome = "registro-sistema"
+script = "scripts/registro_sistema.py"
+descrizione = "Hive di sistema: versione di Windows, fuso orario, account locali (SAM, senza hash), schede e profili di rete, USB, browser predefinito, BAM/DAM, ProfileList; applica i log di transazione solo se piu' recenti dell'hive"
+ingresso = [
+  "Windows/System32/config/{SYSTEM,SOFTWARE,SAM}{,.LOG1,.LOG2}",
+  "Users/*/NTUSER.DAT{,.LOG1,.LOG2}",
+  "ProgramData/Microsoft/Wlansvc/Profiles/**/*.xml",
+]
+tipi = ["Operating System Information", "Timezone Information", "User Accounts - Windows", "Network Interfaces (Registry)", "Network Profiles", "USB Devices", "Default Browser", "BAM/DAM - Esecuzioni", "Profili utente (ProfileList)"]
+
+[[parser]]
+nome = "registro-programmi"
+script = "scripts/registro_programmi.py"
+descrizione = "Programmi installati (Uninstall, pacchetti Appx/MSIX; Microsoft separati dagli altri) e associazioni di file (Classes\\<ProgID>\\shell\\<verbo>\\command)"
+ingresso = [
+  "Windows/System32/config/SOFTWARE{,.LOG1,.LOG2}",
+  "Users/*/NTUSER.DAT{,.LOG1,.LOG2}",
+  "Users/*/AppData/Local/Microsoft/Windows/UsrClass.dat{,.LOG1,.LOG2}",
+]
+tipi = ["Installed Programs", "Installed Microsoft Programs", "File Associations"]
+
+[[parser]]
+nome = "registro-persistenza"
+script = "scripts/registro_persistenza.py"
+descrizione = "Servizi e driver, punti di avvio automatico (16 sottotipi lo strumento di riferimento), Run/RunOnce di macchina, KnownDLLs, Shim Cache (AppCompatCache)"
+ingresso = [
+  "Windows/System32/config/{SYSTEM,SOFTWARE}{,.LOG1,.LOG2}",
+  "Users/*/NTUSER.DAT{,.LOG1,.LOG2}",
+  "Windows/ServiceProfiles/*/NTUSER.DAT{,.LOG1,.LOG2}",
+]
+tipi = ["System Services", "AutoRun Items", "Startup Items", "Known DLLs", "Shim Cache"]

@@ -1,0 +1,118 @@
+# Che cosa `estrai-sistema` copia dall'immagine in CASO/estratti/P<n>/, oltre ai file
+# chiesti dai parser nei loro parser.toml (campo `ingresso`).
+#
+# Sono solo modelli di percorso: se un file si può davvero scrivere su disco lo decide
+# lib/immagine.py guardando il contenuto (categorie ammesse: hive e loro log, evtx,
+# SQLite ed ESE con i file ausiliari, lnk, Prefetch, jump list, $MFT, $LogFile,
+# $UsnJrnl:$J, log di testo di sistema, XML delle attività pianificate; e, solo se la struttura
+# del contenuto torna, metadati e testo innocui: `$I` del Cestino (mai i `$R`), vecchie attività
+# `.job`, preferiti `.url`, cronologia PowerShell, indice dei recenti di Office, profili Wi-Fi XML).
+# Un file che corrisponde a un modello ma non è di un tipo ammesso viene rifiutato e
+# annotato tra gli avvisi: va letto in flusso.
+#
+# Sintassi dei modelli: '*' senza '/', '?' un carattere, '**/' zero o più cartelle,
+# '{a,b}' alternative. Maiuscole indifferenti. Percorsi dalla radice del volume.
+
+[[gruppo]]
+nome = "registro"
+descrizione = "hive di sistema e degli utenti, con i registri di transazione"
+modelli = [
+  "Windows/System32/config/{SYSTEM,SOFTWARE,SAM,SECURITY,DEFAULT,COMPONENTS,DRIVERS,BBI,ELAM}{,.LOG,.LOG1,.LOG2}",
+  "Windows/System32/config/RegBack/{SYSTEM,SOFTWARE,SAM,SECURITY,DEFAULT}",
+  "Windows/System32/config/systemprofile/NTUSER.DAT{,.LOG1,.LOG2}",
+  "Windows/ServiceProfiles/*/NTUSER.DAT{,.LOG1,.LOG2}",
+  "Users/*/NTUSER.DAT{,.LOG1,.LOG2}",
+  "Users/*/AppData/Local/Microsoft/Windows/UsrClass.dat{,.LOG1,.LOG2}",
+  "Windows/appcompat/Programs/Amcache.hve{,.LOG1,.LOG2}",
+  "Boot/BCD{,.LOG,.LOG1,.LOG2}",
+]
+
+[[gruppo]]
+nome = "eventi"
+descrizione = "registri eventi di Windows"
+modelli = ["Windows/System32/winevt/Logs/*.evtx", "Windows/SystemTemp/*.evtx"]
+
+[[gruppo]]
+nome = "prefetch"
+descrizione = "file Prefetch"
+modelli = ["Windows/Prefetch/*.pf"]
+
+[[gruppo]]
+nome = "collegamenti"
+descrizione = "collegamenti .lnk di tutto il volume e jump list"
+modelli = [
+  "**/*.lnk",
+  "Users/*/AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations/*.automaticDestinations-ms",
+  "Users/*/AppData/Roaming/Microsoft/Windows/Recent/CustomDestinations/*.customDestinations-ms",
+]
+
+[[gruppo]]
+nome = "ntfs"
+descrizione = "metadati NTFS: tabella dei file, registro delle transazioni, journal delle modifiche"
+modelli = ["$MFT", "$LogFile", "$Extend/$UsnJrnl:$J"]
+
+[[gruppo]]
+nome = "attivita-pianificate"
+descrizione = "definizioni delle attività pianificate: XML di Windows 7 e successivi, vecchi .job"
+modelli = ["Windows/System32/Tasks/**", "Windows/SysWOW64/Tasks/**", "Windows/Tasks/*.job"]
+
+[[gruppo]]
+nome = "cestino"
+descrizione = "file $I del Cestino (percorso originale, dimensione, data di cancellazione); i $R non si copiano mai"
+modelli = ["$Recycle.Bin/S-1-*/$I*"]
+
+[[gruppo]]
+nome = "tracce-utente-testo"
+descrizione = "preferiti .url, cronologia dei comandi PowerShell, indice dei recenti di Office (solo se di struttura riconosciuta)"
+modelli = [
+  "Users/*/Favorites/**/*.url",
+  "Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/*_history.txt",
+  "Users/*/AppData/Roaming/Microsoft/Office/Recent/index.dat",
+]
+
+[[gruppo]]
+nome = "wifi"
+descrizione = "profili Wi-Fi XML (SSID, autenticazione, cifratura). Possono contenere la chiave, di norma cifrata: il parser non la salva, ma estratti/ non va pubblicato"
+modelli = ["ProgramData/Microsoft/Wlansvc/Profiles/**/*.xml"]
+
+[[gruppo]]
+nome = "ese"
+descrizione = "database ESE di sistema con i loro registri: SRUM, WebCache, User Access Logging"
+modelli = [
+  "Windows/System32/sru/*",
+  "Users/*/AppData/Local/Microsoft/Windows/WebCache/*",
+  "Windows/System32/LogFiles/Sum/*",
+]
+
+[[gruppo]]
+nome = "sqlite-sistema"
+descrizione = "database SQLite di Windows: cronologia delle attività, notifiche"
+modelli = [
+  "Users/*/AppData/Local/ConnectedDevicesPlatform/*/ActivitiesCache.db{,-wal,-shm}",
+  "Users/*/AppData/Local/Microsoft/Windows/Notifications/wpndatabase.db{,-wal,-shm}",
+]
+
+[[gruppo]]
+nome = "browser"
+descrizione = "database SQLite dei profili Chrome, Edge e Firefox (non cache né pagine: quelle si leggono in flusso)"
+modelli = [
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/{History,Cookies,Web Data,Login Data,Login Data For Account,Favicons,Shortcuts,Top Sites,Network Action Predictor,Affiliation Database,Extension Cookies,DIPS}{,-journal,-wal,-shm}",
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/Network/Cookies{,-journal,-wal,-shm}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/{History,Cookies,Web Data,Login Data,Login Data For Account,Favicons,Shortcuts,Top Sites,Network Action Predictor,Affiliation Database,Extension Cookies,DIPS}{,-journal,-wal,-shm}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Network/Cookies{,-journal,-wal,-shm}",
+  "Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/{places,cookies,formhistory,favicons,permissions,webappsstore}.sqlite{,-wal,-shm}",
+]
+
+[[gruppo]]
+nome = "log-testo"
+descrizione = "log di testo di sistema: installazione dei dispositivi, installazione di Windows, PCA, firewall, Defender"
+modelli = [
+  "Windows/INF/setupapi*.log",
+  "Windows/Panther/**/{setupact,setuperr}.log",
+  "Windows/appcompat/pca/*.txt",
+  "Windows/System32/LogFiles/Firewall/*.log",
+  "Windows/debug/*.log",
+  "ProgramData/Microsoft/Windows Defender/Support/MP*.log",
+  "ProgramData/Microsoft/Windows Defender/Scans/History/Service/*.log",
+  "Windows/SystemTemp/*.log",
+]

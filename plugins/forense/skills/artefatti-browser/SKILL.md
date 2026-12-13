@@ -1,0 +1,73 @@
+---
+name: artefatti-browser
+description: Dice quali artefatti dei browser Chromium (Google Chrome e Microsoft Edge) il plugin sa leggere da un disco Windows, da quale file nascono, come si interrogano e quali trappole hanno (password App-Bound v20 non decifrabili offline, cache in copie shadow, date WebKit, cookie cifrati). Usala quando devi rispondere a una domanda d'indagine sul web di un caso già elaborato (quali siti visitati, che cosa scaricato, quali ricerche, quali password salvate, cookie, cache, schede aperte, dati sincronizzati), capire un campo di un hit o un errore di un parser, lanciare un parser browser su file già estratti, o aggiungere/estendere un parser. Per elaborare un disco intero usa /forense:elabora-disco-windows.
+compatibility: Richiede uv; le dipendenze Python si installano al primo lancio (serve la rete). credenziali-browser usa pycryptodome e regipy; gli altri sono senza dipendenze. flusso-browser legge direttamente dall'immagine con The Sleuth Kit (icat). macOS o Linux.
+---
+
+# Artefatti dei browser (Chrome ed Edge)
+
+Quattro parser leggono gli artefatti dei browser Chromium (Chrome ed Edge: stesso formato, cartelle `AppData/Local/Google/Chrome/User Data` e `AppData/Local/Microsoft/Edge/User Data`) e scrivono *hit* nel database `CASO/caso.db`. I nomi dei tipi e dei campi sono quelli dello strumento di riferimento, con prefisso `Chrome`/`Edge`; i campi e i tipi senza equivalente nello strumento di riferimento sono "campo nostro" e gruppo `Nostri`. Date in UTC dai timestamp WebKit (microsecondi dal 1601). Di norma li lancia `/forense:elabora-disco-windows`; questa pagina serve a scegliere il tipo per una domanda e a non cadere nelle trappole. Scheda completa dei campi: `references/browser.md`.
+
+## Regole
+
+- **Password: solo se decifrabili, e segrete.** `credenziali-browser` salva la password in chiaro **solo** quando riesce a decifrare la catena DPAPI (serve il segreto dell'utente: password di logon o hash NT dal SAM). Le password **v20/App-Bound** (Chrome/Edge recenti) NON sono decifrabili offline e vengono dichiarate tali, non salvate. Gli hit con password decifrata hanno l'etichetta `sensibile`. In un repository pubblico non deve finire alcun valore reale.
+- **File ostili letti in flusso.** Cache, Local/Session Storage, IndexedDB, Sync Data e sessioni SNSS contengono contenuti di pagine: `flusso-browser` li legge dall'immagine con icat, in memoria, e scrive solo metadati, URL, intestazioni HTTP, dimensioni e **hash del corpo**. Il corpo delle risposte non viene mai scritto su disco né nel database. Local State, Bookmarks, Preferences e le master key DPAPI non sono di un tipo estraibile: si leggono anch'essi in flusso.
+- **Copie shadow.** I parser SQLite e credenziali girano sul volume vivo e su ogni copia shadow (hit con `recuperato = 1`). `flusso-browser` gira **solo sul volume vivo** (`copia_shadow IS NULL`): la cache nelle VSS non viene riletta (differenza voluta; spiega conteggi di cache più bassi dello strumento di riferimento se lo strumento di riferimento include le VSS).
+- **WAL.** I database SQLite con un `-wal` non ancora unito vengono copiati con il loro `-wal`/`-shm` in una cartella temporanea del caso e aperti con le modifiche applicate (avviso registrato), così gli hit includono le righe non ancora scritte nel file principale.
+- **Il database è un indice, non la prova.** Ogni fatto va riverificato sull'evidenza (`cerca.py --caso CASO hit N`). Gli hit descrivono account e dispositivi, non persone.
+
+## Parser disponibili
+
+| Parser | Tipi prodotti (prefisso Chrome/Edge) | Fonte | In flusso |
+|---|---|---|---|
+| `sqlite-browser` | Web History, Web Visits, Downloads, Keyword Search Terms, Cookies, Autofill, Autofill Profiles, FavIcons, Top Sites, Shortcuts, Network Action Predictor | `History`, `Web Data`, `Cookies`, `Favicons`, `Top Sites`, `Shortcuts`, `Network Action Predictor` (SQLite, estratti) | no |
+| `credenziali-browser` | Logins; Passwords and Tokens (decifrate) | `Login Data`, `Login Data For Account` (+ `Local State` e master key DPAPI in flusso; SAM/SYSTEM estratti) | parziale |
+| `flusso-browser` | Cache Records, Local Storage, Session Storage, IndexedDB, Sync Data, Sessioni | cache blockfile (`data_*`, `f_*`), LevelDB (Local/Session Storage, IndexedDB, Sync Data), SNSS (`Sessions/Session_*`, `Tabs_*`) | sì |
+| `webcache` (IE/Edge legacy) | vedi `references/browser.md` | `WebCacheV01.dat` (ESE) | — |
+
+Elenco e stato: `uv run ${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts/elabora.py --caso CASO --elenca`.
+
+## Domanda d'indagine, tipo, interrogazione
+
+`S` = `${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts`. Sostituire i nomi d'esempio.
+
+| Domanda | Tipi da guardare | Interrogazione |
+|---|---|---|
+| Quali siti ha visitato e quando? | Chrome/Edge Web History, Web Visits (catena di reindirizzamenti, tipo di transizione) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Web History' ORDER BY 1 LIMIT 100"` |
+| Che cosa ha scaricato? | Chrome/Edge Downloads (URL, percorso, stato, dimensione) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Downloads'"` |
+| Quali ricerche ha fatto? | Chrome/Edge Keyword Search Terms | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Keyword Search Terms'"` |
+| Quali password sono salvate? Decifrabili? | Chrome/Edge Logins (campo `Cifratura` e `Stato decifratura`), Passwords and Tokens | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Logins'"` |
+| Quali cookie? | Chrome/Edge Cookies (host, scadenza, flag; `Value` solo se in chiaro) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Cookies' LIMIT 100"` |
+| Che cosa c'è in cache (URL, tipo, hash)? | Chrome/Edge Cache Records | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Cache Records' LIMIT 100"` |
+| Schede aperte / sessione ripristinabile? | Chrome/Edge Sessioni (Tabs/Session) | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Sessioni'"` |
+| Dispositivi e schede sincronizzati? | Chrome/Edge Sync Data | `uv run S/cerca.py --caso CASO sql "SELECT campi FROM v_hit WHERE artefatto LIKE '%Sync Data'"` |
+
+## Trappole principali
+
+- **Web Visits vs lo strumento di riferimento.** Riportiamo ogni riga della tabella `visits` (forense). Lo strumento di riferimento collassa alcuni reindirizzamenti che puntano allo stesso URL/istante del genitore: perciò possiamo avere qualche visita in più (differenza spiegata, non corretta).
+- **Cookie cifrati.** Il valore dei cookie moderni è cifrato (prefisso v10/v20): il campo `Value` resta vuoto e `Cifratura` dice il prefisso. Non si decifra in fase di metadati.
+- **Password v20/App-Bound.** Non decifrabili offline nemmeno con l'hash NT: la chiave è protetta dal servizio App-Bound con la DPAPI di SISTEMA e un legame al profilo. Dichiarate, non un errore.
+- **Cache solo del volume vivo.** `flusso-browser` salta le copie shadow: se un confronto con lo strumento di riferimento mostra molti meno Cache Records, controllare se lo strumento di riferimento ha incluso le VSS.
+- **Date WebKit.** I timestamp sono in microsecondi dal 1601 (UTC): convertiti con `tempo.da_webkit`. Un valore 0 o fuori scala diventa vuoto.
+
+## Lanciare un parser da solo
+
+```
+uv run ${CLAUDE_SKILL_DIR}/scripts/sqlite_browser.py --caso CASO --ingresso CASO/estratti/P3
+uv run ${CLAUDE_SKILL_DIR}/scripts/credenziali_browser.py --caso CASO --ingresso CASO/estratti/P3 [--password PW | --hash-nt HEX] [--sid SID]
+uv run ${CLAUDE_SKILL_DIR}/scripts/flusso_browser.py --caso CASO [--partizione P3] [--minuti 15 --riprendi] [--conta] [--senza-cache]
+```
+
+`flusso-browser` lavora a passate: lanciarlo con `--minuti` e `--riprendi` finché il riepilogo dice `completo = true`.
+
+## Limiti dichiarati
+
+- Firefox non è coperto (solo Chromium). Brave, Opera e altri Chromium funzionano se le cartelle hanno la stessa struttura ma non sono riconosciuti per nome.
+- Password v20/App-Bound: dichiarate, non decifrate (vedi sopra).
+- IndexedDB e Sync Data: valori V8/protobuf non deserializzati per intero; si riportano URL e stringhe leggibili (tipi `Nostri` o campo marcato).
+- SNSS: decodifica delle navigazioni delle schede (UpdateTabNavigation); non ogni comando di sessione.
+- Il corpo delle risposte in cache non viene decompresso (brotli/zstd) né salvato: se ne riporta solo l'hash del corpo grezzo.
+
+## Aggiungere/estendere un parser
+
+Regole e API: `lib/CONTRATTO-PARSER.md`. Una voce in `parser.toml`; scrivere nel database solo con `lib/casodb.py`; nomi dello strumento di riferimento da `tipi-riferimento.tsv`; date UTC con `lib/tempo.py`; una prova sintetica che passa (`prove/`), senza dati reali.

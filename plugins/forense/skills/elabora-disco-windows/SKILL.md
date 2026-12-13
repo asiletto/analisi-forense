@@ -1,0 +1,103 @@
+---
+name: elabora-disco-windows
+description: Elabora in blocco l'immagine di un disco Windows (E01, raw, VMDK) e costruisce il database del caso, come fa lo strumento di riferimento ma con strumenti liberi - partizioni e copie shadow, elenco completo del file system con date e file cancellati, estrazione controllata dei soli file di sistema, parser degli artefatti, timeline unificata, ricerca, collaudo contro un caso dello strumento di riferimento. Usala quando l'utente chiede di elaborare, indicizzare o "processare" un disco Windows, di preparare la base di un caso, di fare la timeline di un'immagine, di cercare una parola, un URL, un programma o una finestra oraria in un caso già elaborato, di calcolare gli hash dei file di un'immagine, o di confrontare i risultati con lo strumento di riferimento. Non è il metodo d'indagine (catena di custodia, quesiti, relazione) - per quello c'è /forense:analisi-forense, che la richiama.
+compatibility: Richiede The Sleuth Kit (mmls, fsstat, fls, icat, img_stat, img_cat; con libewf per le immagini E01), uv e SQLite con FTS5. macOS o Linux. Nessun altro programma; le dipendenze Python si installano da sole con uv (serve la rete al primo lancio di ogni parser).
+---
+
+# Elabora un disco Windows
+
+Trasforma un'immagine di disco in **un database SQLite del caso** (`CASO/caso.db`) che si interroga in un secondo: ogni artefatto è un *hit* con campi tipizzati, date in UTC, file di origine e posizione. È l'elaborazione "larga" che precede l'indagine, da lanciare una volta e riusare.
+
+## Tre regole prima di tutto
+
+1. **L'evidenza è in sola lettura.** Niente si scrive nella cartella dell'immagine. Tutto ciò che viene prodotto va nella cartella del caso, che l'utente sceglie e che non sta né nel plugin né accanto all'evidenza.
+2. **Nessun file sospetto sul disco.** Dall'immagine si copiano solo file di sistema che servono ai parser: hive del registro, `.evtx`, database SQLite ed ESE, `.lnk`, Prefetch, jump list, `$MFT`, `$LogFile`, `$UsnJrnl:$J`, log di testo di sistema, XML delle attività pianificate, più metadati e testo innocui riconosciuti per struttura (`$I` del Cestino, `.job`, preferiti `.url`, cronologia PowerShell, indice dei recenti di Office, profili Wi-Fi XML: di questi il parser non legge né salva la chiave). Eseguibili, script, archivi, documenti, allegati, pagine web e media **si leggono solo in flusso** (`hash-file.py`, `icat … | …`): un antivirus li bloccherebbe, e un file ostile sul disco di lavoro è un incidente. Lo script di estrazione controlla il contenuto e rifiuta il resto: non aggirarlo con `icat > file`. Nulla di estratto si esegue.
+3. **Il database è un indice, non la prova.** Ogni fatto che entra in una relazione va riverificato sull'evidenza, partendo dalla sorgente e dalla posizione che l'hit indica (`cerca.py … hit N`). I parser possono sbagliare o essere incompleti: guardare sempre errori e avvisi (`cerca.py … stato`).
+
+## Avvio
+
+Gli script stanno in `${CLAUDE_SKILL_DIR}/scripts/` e si lanciano con `uv run`. Negli esempi `S` sta per quella cartella.
+
+```sh
+uv run S/verifica-ambiente.py                                   # manca qualcosa? dice che cosa e come installarlo
+uv run S/elabora.py --caso CASO --immagine IMMAGINE.E01 --fuso Europe/Rome
+```
+
+`elabora.py` esegue tutte le fasi nell'ordine e stampa una tabella con esito, durata, hit ed errori di ciascuna. È **ripetibile**: rilanciato, salta ciò che è già fatto e riprende da dove si era fermato. Su un disco grande lancialo in background (l'enumerazione e l'estrazione leggono l'immagine) e rilancialo se viene interrotto.
+
+`--fuso` è il fuso della macchina esaminata, se lo si conosce (nome IANA, nome Windows o `+01:00`): serve a convertire in UTC le fonti in ora locale. Si può dare dopo, rilanciando `crea-caso.py --caso CASO --fuso …`. Se è ignoto, le date in ora locale restano come testo, fuori dalla timeline, con un avviso.
+
+## Le fasi
+
+| Fase | Script | Che cosa fa | Note |
+|---|---|---|---|
+| crea-caso | `crea-caso.py` | crea `CASO/caso.db`, registra immagine, hash dichiarato nel contenitore, partizioni, file system, copie shadow | `--calcola-hash` calcola lo SHA-256 di ogni file dell'immagine (minuti: in background); `--sha256` registra un hash già noto |
+| enumera | `enumera.py` | tutto il file system nella tabella `sorgente`: percorso, voce MFT, dimensione, cancellati e orfani, quattro date `$STANDARD_INFORMATION` e quattro `$FILE_NAME` | usa `fls -r -m`; con `--bodyfile` riusa un elenco già fatto. Date al secondo |
+| estrai-sistema | `estrai-sistema.py` | copia in `CASO/estratti/P<n>/<percorso originale>` i file ammessi, con MD5, SHA-1 e SHA-256 | che cosa: `estrazione.toml` più gli ingressi dei parser; `--elenca` mostra senza estrarre |
+| copie-shadow | `copie-shadow.py` | apre ogni copia shadow (VSS) come volume, ne enumera il file system in `sorgente` (colonna `copia_shadow`, ora di creazione in `v_copie_shadow`) ed estrae in `CASO/estratti/P<n>-VSS<k>/` i file ammessi **solo se il loro SHA-256 è diverso** dalla versione viva e dalle copie più vecchie | stesso controllo sul contenuto del volume vivo: nessun tipo non ammesso su disco. Moduli compilati (`libvshadow`, `pytsk3`, `libewf`) da `uv`; E01 e raw |
+| parser | (registri `parser.toml`) | ogni parser registrato che trova i suoi file produce hit: sul volume vivo (ambito `P3`) e su ogni cartella `P3-VSS<k>` (con `--copia-shadow k`, hit con `recuperato = 1`). Rispetta `dopo`; ricava prima dal registro il fuso della macchina per i parser che lo richiedono (`richiede_fuso`) | un parser che fallisce non ferma gli altri; nelle copie ci sono solo i file diversi. I parser **in flusso** (`documenti`, `media`, `cifrati`: leggono dall'immagine, nessun file su disco) girano solo sul vivo, a passate da `--minuti-flusso` (8) con ripresa automatica finché finiscono |
+| deduplica | `deduplica.py` | marca gli hit con lo stesso tipo e la stessa impronta trovati in ambienti diversi (vivo, cancellato, copia shadow, carving) senza cancellare nulla: principale = il vivo, gli altri sono collegati | reversibile (`--annulla`); viste `v_hit_unici`, `v_timeline_unica`, `v_conteggi_unici` |
+| indice | `indice.py` | indice di ricerca a tutto testo (FTS5) su hit e percorsi, normalizzato | incrementale; `cerca.py parola/frase/prefisso/numero/host/parametro/percorso` |
+
+Fuori dalla sequenza, a richiesta:
+
+| Script | A che serve |
+|---|---|
+| `hash-file.py` | MD5, SHA-1, SHA-256, tipo dalla firma ed entropia **in flusso** per un insieme scelto: `--cartelle-utente`, `--modello "Users/*/Downloads/**"`, `--estensione exe`, `--con-hit`, `--tutto`. Non c'è un predefinito perché costa: `--conta` dice prima quanti file e byte sono |
+| `timeline.py` | esporta la timeline in CSV o TSV per finestra (`--da`, `--a`, UTC) e per tipo (`--tipo "Prefetch%"`); `--con-file-system` aggiunge le date dei file; `--senza-duplicati`, `--sorgente "Users/mario/%"`, `--utente mario`, `--ambiente vivo\|cancellato\|vss\|vss2\|carving` |
+| `cerca.py` | interrogazioni pronte: `stato`, `parola`, `frase`, `prefisso`, `numero`, `host`, `parametro`, `percorso`, `url`, `finestra`, `sorgente`, `programma`, `hit`, `sql` |
+| `collauda.py` | confronto con un caso dello strumento di riferimento (`Case.mfdb`) della stessa evidenza: **tabella completa per tipo** (nostri vivo / copie shadow / recuperati, lo strumento di riferimento parsing / carving, abbinati con chiave automatica, nota) e, con `--tipo`, valori campo per campo; `--senza-abbinamento` e `--senza-tabella` la accorciano |
+
+Opzioni utili di `elabora.py`: `--elenca` (che cosa farebbe), `--solo FASE`, `--salta FASE` (per esempio `--salta copie-shadow`), `--parser NOME`, `--copia-shadow N`, `--rifai NOME|parser|copie-shadow|deduplica|indice|tutto`, `--partizione P2`, `--bodyfile FILE`, `--minuti-copie N`, `--minuti-flusso N`, `--flusso-opzione OPZIONE` (per allargare o restringere l'ambito dei parser in flusso, ripetibile), `--max-passate-flusso N`, `--json`.
+
+## Leggere i risultati
+
+```sh
+uv run S/cerca.py --caso CASO stato                                   # fasi, file estratti, hit per tipo, errori
+uv run S/cerca.py --caso CASO finestra 2024-03-05T09:30 2024-03-05T10:00
+uv run S/cerca.py --caso CASO programma calc                          # esecuzioni da tutte le fonti
+uv run S/cerca.py --caso CASO parola "mario downloads" --limite 100  # tutte le parole, maiuscole e accenti indifferenti
+uv run S/cerca.py --caso CASO numero "333 123 4567"                   # il numero in ogni forma (a gruppi o compatto)
+uv run S/cerca.py --caso CASO host esempio.org                        # URL, macchine e posta per host
+uv run S/cerca.py --caso CASO percorso "System32 config SAM"          # nei percorsi dei file: vivo e copie shadow ("presente_in")
+uv run S/cerca.py --caso CASO sorgente "Users/mario/Downloads/%"      # file e hit ricavati da essi
+uv run S/cerca.py --caso CASO hit 2273                                # scheda completa: campi, sorgente, posizione, comando che l'ha prodotto
+uv run S/timeline.py --caso CASO --da 2024-03-05 --a 2024-03-06 --uscita timeline.csv
+```
+
+Per domande che gli script non coprono, interroga direttamente il database **in sola lettura**: `sqlite3 -readonly CASO/caso.db` oppure `cerca.py … sql "SELECT …"`. Tabelle, viste ed esempi sono in `references/database.md`.
+
+Come leggere:
+
+- **Tutte le date sono UTC.** `ora_locale = 1` vuol dire che la fonte era in ora locale ed è stata convertita con il fuso dichiarato: se il fuso era sbagliato, quella data è sbagliata.
+- **`recuperato = 1`**: l'hit viene da una copia shadow, da un file cancellato o da carving, non dal volume vivo.
+- **Un conteggio a zero non è un'assenza.** Può mancare il parser, il file può essere stato rifiutato o illeggibile: controlla `stato` (errori, avvisi, "senza ingresso") prima di scrivere "non risulta".
+- **Le date dei file hanno la precisione del secondo** (vengono da `fls`); le date dentro gli artefatti hanno la precisione della fonte.
+- Gli hit descrivono **account e dispositivi**, non persone.
+- **Copie shadow.** Ogni copia è un volume a sé: i suoi file stanno in `sorgente` con `copia_shadow = k` (in `v_copie_shadow` l'ora di creazione) e gli hit dei suoi file hanno `recuperato = 1` e come sorgente la versione estratta da `P3-VSS<k>`. Dalla copia si estrae soltanto ciò che **differisce** dal vivo e dalle copie precedenti: una versione uguale non produce hit duplicati. Un file che in una copia ha contenuto non valido per il suo tipo (per esempio un Prefetch scritto a metà al momento dello snapshot, con dentro i dati di un file precedente) viene rifiutato dal controllo sul contenuto e compare tra gli avvisi di `stato`.
+- **Duplicati.** Gli hit uguali in ambienti diversi non si cancellano: `deduplica.py` li collega al principale (`hit_duplicato`). Per i conteggi e la timeline senza ripetizioni: `v_conteggi_unici`, `v_timeline_unica`, `timeline.py --senza-duplicati`, `cerca.py … --solo-unici`. Lo strumento di riferimento invece scarta i duplicati ricavati per carving e non apre le copie shadow come volumi (ne fa carving nei file `System Volume Information\{…}`).
+
+## Collaudo contro lo strumento di riferimento
+
+Se esiste un caso dello strumento di riferimento della stessa evidenza:
+
+```sh
+uv run S/collauda.py --caso CASO --riferimento /percorso/Case.mfdb --uscita collaudo.md
+uv run S/collauda.py --caso CASO --riferimento /percorso/Case.mfdb --tipo "Prefetch Files - Windows 8/10/11"
+```
+
+Il file dello strumento di riferimento è aperto in sola lettura. Si confrontano gli hit di *parsing* (con i sotto-tipi derivati): quelli che lo strumento di riferimento ricava per carving non sono replicati e la tabella li mostra a parte. Una differenza non dice chi ha ragione: va guardata sull'evidenza.
+
+## Limiti dichiarati
+
+- Solo dischi Windows (NTFS); una partizione per volta (predefinita: la NTFS più grande; `--partizione` per le altre).
+- Niente carving, niente membri di archivio nei parser in flusso, niente derivazioni (ricerche dagli URL, identificatori): previsti, non ancora scritti. Quello che lo strumento di riferimento ricava per carving da copie shadow e spazio non allocato (versioni intermedie di file riscritti più volte) qui non c'è: le copie shadow danno una versione per copia, non la storia dei blocchi.
+- Copie shadow: solo volumi NTFS in E01 o raw; i flussi alternativi con nome si enumerano (non le date `$FILE_NAME`, che restano vuote); i file cancellati dentro la copia si enumerano ma non si estraggono.
+- Le ricerche a tutto testo indicizzano testi, elenchi e identificativi di evento: non date, né numeri senza ruolo, né il contenuto dei file.
+- I parser disponibili sono quelli elencati da `elabora.py --elenca`; tipi, trappole e interrogazioni per domanda d'indagine sono in /forense:artefatti-windows.
+- Il disco intero non è stato provato su più di un'immagine (un portatile Windows 11 con cinque copie shadow): su altri sistemi (XP, Windows 7, volumi molto grandi) i tempi e i formati non sono verificati.
+- È uno strumento di studio: non sostituisce un prodotto certificato né la verifica dell'analista.
+
+## Per chi aggiunge un parser
+
+Il contratto è in `${CLAUDE_PLUGIN_ROOT}/lib/CONTRATTO-PARSER.md`. Aggiungere un parser non richiede di toccare questa skill: basta lo script, la voce nel `parser.toml` della sua skill e la prova.

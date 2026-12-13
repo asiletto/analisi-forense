@@ -1,0 +1,249 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Prova di crea-caso.py con dati sintetici (nessun dato reale, nessun TSK: l'immagine è finta).
+
+    uv run plugins/forense/skills/elabora-disco-windows/prove/prova_crea_caso.py
+
+Non invoca Sleuth Kit: `immagine.Immagine` viene sostituita da una finta che restituisce partizioni, file
+system e copie shadow inventati. Controlla la creazione del caso (metadati dell'immagine, partizioni, NTFS
+principale, copie shadow, errore di lettura delle copie shadow), il calcolo dello SHA-256 (file unico e E01 a
+più segmenti), la registrazione di un hash già noto, la scelta della partizione principale, il rilancio su un
+caso esistente e tutti i rami d'errore (cartella dentro il plugin, fuso ignoto, immagine mancante, immagine
+dentro il caso, caso legato a un'altra immagine, --sha256 non valido).
+"""
+import contextlib
+import io
+import json
+import runpy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(PLUGIN / "lib"))
+import casodb      # noqa: E402
+import immagine    # noqa: E402
+
+SCRIPT = PLUGIN / "skills" / "elabora-disco-windows" / "scripts" / "crea-caso.py"
+
+
+class FakeImmagine:
+    """Finta immagine: nessun comando esterno. Configurabile da ProvaCreaCaso."""
+    partizioni_finte = None        # lista di immagine.Partizione
+    fs_per_settore = {}            # settore_inizio -> dict file system o None
+    copie_per_settore = {}         # settore_inizio -> lista di dict copie shadow
+    copie_sollevano = set()        # settori per cui copie_shadow solleva
+    fs_solleva = False             # se True, file_system solleva (guasto a metà transazione)
+    info_finte = {}
+
+    def __init__(self, percorso):
+        self.percorso = Path(percorso)
+
+    def informazioni(self):
+        return dict(FakeImmagine.info_finte)
+
+    def partizioni(self):
+        return list(FakeImmagine.partizioni_finte)
+
+    def file_system(self, settore):
+        if FakeImmagine.fs_solleva:
+            raise immagine.ErroreImmagine("fsstat guasto (simulato)")
+        return FakeImmagine.fs_per_settore.get(settore)
+
+    def copie_shadow(self, settore, byte_settore=512):
+        if settore in FakeImmagine.copie_sollevano:
+            raise immagine.ErroreImmagine("copie shadow illeggibili (simulato)")
+        return list(FakeImmagine.copie_per_settore.get(settore, []))
+
+
+def partizioni_standard():
+    """P1 NTFS grande con due copie shadow, P2 NTFS piccola, P3 senza file system."""
+    FakeImmagine.info_finte = {"tipo": "raw", "dimensione": "1048576", "byte_settore": "512",
+                               "md5_dichiarato": "0" * 32, "sha1_dichiarato": "0" * 40}
+    FakeImmagine.partizioni_finte = [
+        immagine.Partizione("P1", 2048, 1000, 512, "NTFS / exFAT (0x07)"),
+        immagine.Partizione("P2", 4096, 200, 512, "NTFS / exFAT (0x07)"),
+        immagine.Partizione("P3", 8192, 50, 512, "Linux (0x83)"),
+    ]
+    FakeImmagine.fs_per_settore = {
+        2048: {"file_system": "NTFS", "etichetta": "Sistema", "seriale": "AAAA-BBBB", "byte_cluster": "4096"},
+        4096: {"file_system": "NTFS", "etichetta": "Dati", "seriale": "CCCC-DDDD"},
+        8192: None,
+    }
+    FakeImmagine.copie_per_settore = {
+        2048: [{"numero": 1, "identificativo": "{guid-1}", "creata_utc": "2024-01-01T00:00:00Z"},
+               {"numero": 2, "identificativo": "{guid-2}", "creata_utc": "2024-02-01T00:00:00Z"}],
+    }
+    FakeImmagine.copie_sollevano = set()
+    FakeImmagine.fs_solleva = False
+
+
+def esegui(argv, con_fake=True):
+    """Lancia crea-caso.py come __main__; restituisce (codice, stdout, stderr)."""
+    orig_argv, orig_img = sys.argv, immagine.Immagine
+    sys.argv = ["crea-caso.py", *argv]
+    if con_fake:
+        immagine.Immagine = FakeImmagine
+    out, err, codice = io.StringIO(), io.StringIO(), 0
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            except SystemExit as e:
+                codice = e.code if isinstance(e.code, int) else 1
+    finally:
+        sys.argv, immagine.Immagine = orig_argv, orig_img
+    return codice, out.getvalue(), err.getvalue()
+
+
+class ProvaCreaCaso(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.base = Path(self._d.name)
+        self.caso = self.base / "caso"
+        self.evidenza = self.base / "evidenza"
+        self.evidenza.mkdir()
+        partizioni_standard()
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def img(self, nome="disco.raw", dati=b"CONTENUTO SINTETICO " * 10):
+        p = self.evidenza / nome
+        p.write_bytes(dati)
+        return p
+
+    def leggi_db(self):
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        chiavi = {r[0]: r[1] for r in caso.db.execute("SELECT chiave, valore FROM caso")}
+        part = [dict(r) for r in caso.db.execute("SELECT * FROM partizione ORDER BY partizione_id")]
+        copie = caso.db.execute("SELECT count(*) FROM copia_shadow").fetchone()[0]
+        caso.chiudi()
+        return chiavi, part, copie
+
+    def test_creazione_completa(self):
+        p = self.img()
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p),
+                                   "--nome", "Caso di prova", "--fuso", "Europe/Rome"])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertTrue(r["nuovo"])
+        self.assertEqual(r["chiavi"]["nome"], "Caso di prova")
+        self.assertEqual(r["chiavi"]["fuso"], "Europe/Rome")
+        self.assertEqual(r["chiavi"]["partizione_principale"], "P1")       # la NTFS più grande
+        self.assertEqual(len(r["partizioni"]), 3)
+        self.assertEqual(len(r["copie_shadow"]), 2)
+        chiavi, part, copie = self.leggi_db()
+        self.assertEqual(copie, 2)
+        self.assertEqual(chiavi["immagine_md5_dichiarato"], "0" * 32)
+        ntfs = [x for x in part if (x["file_system"] or "").startswith("NTFS")]
+        self.assertEqual(len(ntfs), 2)
+
+    def test_copie_shadow_illeggibili(self):
+        FakeImmagine.copie_sollevano = {2048}
+        p = self.img()
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p)])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual(len(r["copie_shadow"]), 0)                        # non lette, ma il caso resta valido
+        self.assertEqual(r["chiavi"]["partizione_principale"], "P1")
+        self.assertGreater(r["n_errori"], 0)                               # es.errore ha registrato il guasto
+
+    def test_calcola_hash_file_unico(self):
+        import hashlib
+        dati = b"IMMAGINE RAW DI PROVA " * 50
+        p = self.img("disco.raw", dati)
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p), "--calcola-hash"])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        atteso = hashlib.sha256(dati).hexdigest()
+        self.assertEqual(r["chiavi"]["immagine_sha256"], atteso)
+        self.assertEqual(r["chiavi"]["immagine_n_file"], "1")
+        self.assertEqual(r["hash_file_immagine"]["disco.raw"], atteso)
+
+    def test_calcola_hash_e01_a_segmenti(self):
+        (self.evidenza / "disco.E01").write_bytes(b"segmento uno " * 20)
+        (self.evidenza / "disco.E02").write_bytes(b"segmento due " * 20)
+        p = self.evidenza / "disco.E01"
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p), "--calcola-hash"])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertEqual(r["chiavi"]["immagine_n_file"], "2")              # due segmenti
+        self.assertEqual(sorted(r["hash_file_immagine"]), ["disco.E01", "disco.E02"])
+        self.assertNotIn("immagine_sha256", r["chiavi"])                   # più di un file: nessun hash unico
+
+    def test_rilancio_sha256_noto_e_principale(self):
+        p = self.img()
+        self.assertEqual(esegui(["--caso", str(self.caso), "--immagine", str(p)])[0], 0)
+        h = "a" * 64
+        codice, out, err = esegui(["--caso", str(self.caso), "--sha256", h.upper(), "--principale", "P2"])
+        self.assertEqual(codice, 0, err)
+        r = json.loads(out)
+        self.assertFalse(r["nuovo"])                                       # caso già esistente
+        self.assertEqual(r["chiavi"]["immagine_sha256"], h)               # normalizzato in minuscolo
+        self.assertEqual(r["chiavi"]["partizione_principale"], "P2")
+
+    def test_rilancio_stessa_immagine_non_duplica(self):
+        p = self.img()
+        esegui(["--caso", str(self.caso), "--immagine", str(p)])
+        esegui(["--caso", str(self.caso), "--immagine", str(p)])           # ri-registra la stessa: nessun doppione
+        _, part, copie = self.leggi_db()
+        self.assertEqual(len(part), 3)
+        self.assertEqual(copie, 2)
+
+    # ---- rami d'errore
+    def test_errore_dentro_il_plugin(self):
+        dentro = PLUGIN / "sottocaso"
+        codice, out, err = esegui(["--caso", str(dentro), "--immagine", str(self.img())])
+        self.assertEqual(codice, 2)
+        self.assertIn("dentro il plugin", err)
+
+    def test_errore_fuso_ignoto(self):
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(self.img()), "--fuso", "Pianeta/Marte"])
+        self.assertEqual(codice, 2)
+        self.assertIn("fuso", err)
+
+    def test_errore_immagine_mancante_alla_creazione(self):
+        codice, out, err = esegui(["--caso", str(self.caso)])
+        self.assertEqual(codice, 2)
+        self.assertIn("--immagine", err)
+
+    def test_errore_immagine_dentro_il_caso(self):
+        self.caso.mkdir(parents=True)
+        interna = self.caso / "disco.raw"
+        interna.write_bytes(b"x")
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(interna)])
+        self.assertEqual(codice, 1)
+        self.assertIn("cartella del caso", err)
+
+    def test_errore_altra_immagine(self):
+        p = self.img("disco.raw")
+        esegui(["--caso", str(self.caso), "--immagine", str(p)])
+        p2 = self.img("altro.raw")
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p2)])
+        self.assertEqual(codice, 1)
+        self.assertIn("altra immagine", err)
+
+    def test_errore_durante_creazione_annulla_tutto(self):
+        FakeImmagine.fs_solleva = True
+        p = self.img()
+        codice, out, err = esegui(["--caso", str(self.caso), "--immagine", str(p)])
+        self.assertEqual(codice, 1)                                        # guasto a metà: rollback e uscita 1
+        caso = casodb.apri(self.caso, sola_lettura=True)
+        self.assertIsNone(caso.leggi("immagine"))                          # nulla registrato a metà
+        self.assertEqual(caso.db.execute("SELECT count(*) FROM partizione").fetchone()[0], 0)
+        caso.chiudi()
+
+    def test_errore_sha256_non_valido(self):
+        p = self.img()
+        esegui(["--caso", str(self.caso), "--immagine", str(p)])
+        codice, out, err = esegui(["--caso", str(self.caso), "--sha256", "non-un-hash"])
+        self.assertEqual(codice, 1)
+        self.assertIn("SHA-256", err)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

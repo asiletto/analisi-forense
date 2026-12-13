@@ -1,0 +1,11 @@
+{
+  "name": "forense",
+  "version": "0.1.0",
+  "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows o Linux in un database SQLite del caso (file system, artefatti, timeline) e lo interroga. In italiano.",
+  "author": {
+    "name": "Alessandro Siletto"
+  },
+  "license": "MIT",
+  "keywords": ["forense", "dfir", "windows", "linux", "sleuthkit", "timeline", "sqlite", "italiano"],
+  "repository": "https://github.com/asiletto/analisi-forense"
+}

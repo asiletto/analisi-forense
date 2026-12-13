@@ -1,0 +1,210 @@
+# Tabella dichiarativa degli strumenti di cifratura, cancellazione sicura, pulizia delle tracce,
+# anonimato e occultamento, per il tipo "Encryption / Anti-forensics Tools" (parser `cifrati`).
+#
+# Si estende senza toccare il codice: aggiungere una voce [[strumento]] qui, oppure indicare un
+# file con lo stesso formato con `cifrati.py --tabella-strumenti FILE` (le voci si sommano).
+#
+# Campi di ogni voce:
+#   nome        nome del prodotto (finisce nel campo "Software")
+#   categoria   cifratura | cancellazione sicura | pulizia tracce | anonimato | occultamento | alterazione date | password
+#   file        nomi di file (minuscoli, senza percorso) che identificano il prodotto: eseguibili e programmi di installazione
+#   programma   frammenti (minuscoli) cercati nel nome dei programmi installati (hit "Installed Programs", se un parser
+#               del registro li ha già prodotti) e nei nomi dei programmi dei Prefetch
+#   cartelle    nomi di cartella (minuscoli) che compaiono nel percorso: si usa solo per i nomi distintivi
+#
+# Nota. La presenza di un file o di un programma installato NON prova che sia stato usato: l'esecuzione si
+# riscontra con Prefetch, UserAssist, BAM, Amcache (il parser aggiunge i dati del Prefetch quando ci sono).
+# L'elenco è volutamente ristretto a nomi poco ambigui; programmi di sistema (cipher.exe, sdelete di
+# Windows...) non sono inclusi perché darebbero falsi positivi su ogni installazione.
+
+[[strumento]]
+nome = "VeraCrypt"
+categoria = "cifratura"
+file = ["veracrypt.exe", "veracrypt format.exe", "veracrypt setup.exe", "veracrypt portable.exe", "veracrypt.sys", "veracrypt-x64.sys"]
+programma = ["veracrypt"]
+cartelle = ["veracrypt"]
+
+[[strumento]]
+nome = "TrueCrypt"
+categoria = "cifratura"
+file = ["truecrypt.exe", "truecrypt format.exe", "truecrypt setup.exe", "truecrypt.sys", "truecrypt-x64.sys"]
+programma = ["truecrypt"]
+cartelle = ["truecrypt"]
+
+[[strumento]]
+nome = "DiskCryptor"
+categoria = "cifratura"
+file = ["dcrypt.exe", "dccon.exe", "dcrypt.sys"]
+programma = ["diskcryptor"]
+cartelle = ["diskcryptor"]
+
+[[strumento]]
+nome = "AxCrypt"
+categoria = "cifratura"
+file = ["axcrypt.exe", "axcrypt2go.exe"]
+programma = ["axcrypt"]
+cartelle = ["axcrypt"]
+
+[[strumento]]
+nome = "Cryptomator"
+categoria = "cifratura"
+file = ["cryptomator.exe"]
+programma = ["cryptomator"]
+cartelle = ["cryptomator"]
+
+[[strumento]]
+nome = "Boxcryptor"
+categoria = "cifratura"
+file = ["boxcryptor.exe"]
+programma = ["boxcryptor"]
+cartelle = ["boxcryptor"]
+
+[[strumento]]
+nome = "GnuPG / Gpg4win / Kleopatra"
+categoria = "cifratura"
+file = ["gpg.exe", "gpg2.exe", "gpgv.exe", "kleopatra.exe", "gpg4win-setup.exe"]
+programma = ["gpg4win", "gnupg", "kleopatra"]
+cartelle = ["gpg4win", "gnupg"]
+
+[[strumento]]
+nome = "PGP Desktop"
+categoria = "cifratura"
+file = ["pgpdesktop.exe", "pgp.exe", "pgptray.exe"]
+programma = ["pgp desktop", "symantec encryption desktop"]
+
+[[strumento]]
+nome = "Folder Lock"
+categoria = "occultamento"
+file = ["folderlock.exe", "folder lock.exe"]
+programma = ["folder lock"]
+
+[[strumento]]
+nome = "Wise Folder Hider"
+categoria = "occultamento"
+file = ["wisefolderhider.exe", "wise folder hider.exe"]
+programma = ["wise folder hider"]
+
+[[strumento]]
+nome = "Steghide"
+categoria = "occultamento"
+file = ["steghide.exe"]
+programma = ["steghide"]
+cartelle = ["steghide"]
+
+[[strumento]]
+nome = "OpenStego"
+categoria = "occultamento"
+file = ["openstego.exe", "openstego.jar"]
+programma = ["openstego"]
+cartelle = ["openstego"]
+
+[[strumento]]
+nome = "SilentEye"
+categoria = "occultamento"
+file = ["silenteye.exe"]
+programma = ["silenteye"]
+
+[[strumento]]
+nome = "CCleaner"
+categoria = "pulizia tracce"
+file = ["ccleaner.exe", "ccleaner64.exe", "ccsetup.exe", "ccleaner64.dll"]
+programma = ["ccleaner"]
+cartelle = ["ccleaner"]
+
+[[strumento]]
+nome = "BleachBit"
+categoria = "pulizia tracce"
+file = ["bleachbit.exe", "bleachbit_console.exe"]
+programma = ["bleachbit"]
+cartelle = ["bleachbit"]
+
+[[strumento]]
+nome = "PrivaZer"
+categoria = "pulizia tracce"
+file = ["privazer.exe"]
+programma = ["privazer"]
+cartelle = ["privazer"]
+
+[[strumento]]
+nome = "Evidence Eliminator"
+categoria = "pulizia tracce"
+file = ["evidence-eliminator.exe", "evidenceeliminator.exe", "ee.exe"]
+programma = ["evidence eliminator"]
+
+[[strumento]]
+nome = "Window Washer"
+categoria = "pulizia tracce"
+file = ["washer.exe", "windowwasher.exe"]
+programma = ["window washer"]
+
+[[strumento]]
+nome = "Wise Disk Cleaner / Privacy Eraser"
+categoria = "pulizia tracce"
+file = ["privacyeraser.exe", "wisediskcleaner.exe"]
+programma = ["privacy eraser", "wise disk cleaner"]
+
+[[strumento]]
+nome = "Eraser"
+categoria = "cancellazione sicura"
+file = ["eraser.exe", "eraserl.exe"]
+programma = ["eraser"]
+cartelle = ["eraser"]
+
+[[strumento]]
+nome = "Sysinternals SDelete"
+categoria = "cancellazione sicura"
+file = ["sdelete.exe", "sdelete64.exe", "sdelete64a.exe"]
+programma = ["sdelete"]
+
+[[strumento]]
+nome = "File Shredder"
+categoria = "cancellazione sicura"
+file = ["fileshredder.exe", "file shredder.exe"]
+programma = ["file shredder"]
+
+[[strumento]]
+nome = "Secure Eraser"
+categoria = "cancellazione sicura"
+file = ["secureeraser.exe", "secure eraser.exe"]
+programma = ["secure eraser"]
+
+[[strumento]]
+nome = "Hardwipe / Freeraser / BCWipe / Active@ KillDisk"
+categoria = "cancellazione sicura"
+file = ["hardwipe.exe", "freeraser.exe", "bcwipe.exe", "killdisk.exe", "dban.iso", "dban.img"]
+programma = ["hardwipe", "freeraser", "bcwipe", "killdisk", "dban"]
+
+[[strumento]]
+nome = "Tor Browser"
+categoria = "anonimato"
+file = ["tor.exe", "torbrowser.exe", "start tor browser.exe", "tor-browser.exe"]
+programma = ["tor browser"]
+cartelle = ["tor browser"]
+
+[[strumento]]
+nome = "I2P"
+categoria = "anonimato"
+file = ["i2p.exe", "i2psvc.exe"]
+programma = ["i2p"]
+cartelle = ["i2p"]
+
+[[strumento]]
+nome = "VPN commerciali e aperte"
+categoria = "anonimato"
+file = ["nordvpn.exe", "expressvpn.exe", "protonvpn.exe", "mullvad vpn.exe", "mullvad-vpn.exe", "openvpn.exe", "openvpn-gui.exe",
+        "wireguard.exe", "surfshark.exe", "cyberghost.exe", "windscribe.exe", "hotspotshield.exe", "tunnelbear.exe"]
+programma = ["nordvpn", "expressvpn", "protonvpn", "mullvad", "openvpn", "wireguard", "surfshark", "cyberghost", "windscribe", "hotspot shield", "tunnelbear"]
+cartelle = ["nordvpn", "expressvpn", "protonvpn", "mullvad vpn", "openvpn", "wireguard", "surfshark", "cyberghost", "windscribe"]
+
+[[strumento]]
+nome = "Timestomp e simili"
+categoria = "alterazione date"
+file = ["timestomp.exe", "setmace.exe", "ntimestomp.exe", "bulkfilechanger.exe", "attributechanger.exe", "filetouch.exe"]
+programma = ["bulk file changer", "attribute changer", "timestomp"]
+
+[[strumento]]
+nome = "KeePass / KeePassXC"
+categoria = "password"
+file = ["keepass.exe", "keepassxc.exe", "keepassxc-cli.exe"]
+programma = ["keepass"]
+cartelle = ["keepass", "keepassxc"]

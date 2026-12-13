@@ -1,0 +1,1199 @@
+gruppo	tipo	campo	ordine	tipo_riferimento	tipo_dato_nostro	significato_riferimento
+Analyst created	File snippets	Name	1	String	testo	None
+Analyst created	File snippets	Text	2	String	testo	None
+Analyst created	File snippets	Hex	3	String	testo	None
+Analyst created	File snippets	Size (Bytes)	4	Integer	intero	None
+Analyst created	File snippets	Date Created	5	DateTime	data	CreationDateTime
+Analyst created	File snippets	Analyst	6	String	testo	None
+Analyst created	Files	Name	1	String	testo	None
+Analyst created	Files	Type	2	String	testo	None
+Analyst created	Files	File extension	3	String	testo	None
+Analyst created	Files	File size	4	Integer	intero	None
+Analyst created	Files	Created	5	DateTime	data	CreationDateTime
+Analyst created	Files	Accessed	6	DateTime	data	CreationDateTime
+Analyst created	Files	Modified	7	DateTime	data	CreationDateTime
+Analyst created	Files	MD5 hash	8	String	testo	None
+Analyst created	Files	SHA1 hash	9	String	testo	None
+Analyst created	Files	Deleted	10	String	testo	None
+Analyst created	Files	File attributes	11	String	testo	None
+Analyst created	Files	_externalFiles	12	Attachment	(allegato)	None
+Analyst created	Registry snippets	Name	1	String	testo	None
+Analyst created	Registry snippets	Text	2	String	testo	None
+Analyst created	Registry snippets	Hex	3	String	testo	None
+Analyst created	Registry snippets	Size (Bytes)	4	Integer	intero	None
+Analyst created	Registry snippets	Date Created	5	DateTime	data	CreationDateTime
+Analyst created	Registry snippets	Analyst	6	String	testo	None
+Application Usage	Feature Usage	Application	0	String	testo	FilePath
+Application Usage	Feature Usage	Badge Update Count	1	Integer	intero	None
+Application Usage	Feature Usage	App Launch Count	2	Integer	intero	None
+Application Usage	Feature Usage	App Switch Count	3	Integer	intero	LastAccessDateTime
+Application Usage	Feature Usage	Jump View Show Count	4	Integer	intero	None
+Application Usage	Feature Usage	Click Count	5	Integer	intero	None
+Application Usage	Installed Microsoft Programs	Application Name	0	String	testo	Title
+Application Usage	Installed Microsoft Programs	Company	1	String	testo	Creator
+Application Usage	Installed Microsoft Programs	Created Date	2	DateTime	data	Date
+Application Usage	Installed Microsoft Programs	Key Last Updated Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Application Usage	Installed Microsoft Programs	Install Size (Bytes)	4	Integer	intero	FileSize
+Application Usage	Installed Microsoft Programs	Version	5	String	testo	Version
+Application Usage	Installed Microsoft Programs	Potential Location	6	String	testo	FilePath
+Application Usage	Installed Microsoft Programs	Has Embedded Signature	7	String	testo	None
+Application Usage	Installed Microsoft Programs	MD5 Hash	8	String	testo	Md5Hash
+Application Usage	Installed Microsoft Programs	Authenticode PE Image Hash	9	String	testo	FileHash
+Application Usage	Installed Microsoft Programs	Issuer	10	String	testo	None
+Application Usage	Installed Microsoft Programs	Signature	11	String	testo	None
+Application Usage	Installed Microsoft Programs	Digest Algorithm	12	String	testo	None
+Application Usage	Installed Microsoft Programs	Encryption Algorithm	13	String	testo	None
+Application Usage	Installed Microsoft Programs	Not Before Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	DateTime
+Application Usage	Installed Microsoft Programs	Not After Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	DateTime
+Application Usage	Installed Programs	Application Name	0	String	testo	Title
+Application Usage	Installed Programs	Company	1	String	testo	Creator
+Application Usage	Installed Programs	Created Date	2	DateTime	data	Date
+Application Usage	Installed Programs	Key Last Updated Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Application Usage	Installed Programs	Install Size (Bytes)	4	Integer	intero	FileSize
+Application Usage	Installed Programs	Version	5	String	testo	Version
+Application Usage	Installed Programs	Potential Location	6	String	testo	FilePath
+Application Usage	Installed Programs	Has Embedded Signature	7	String	testo	None
+Application Usage	Installed Programs	MD5 Hash	8	String	testo	Md5Hash
+Application Usage	Installed Programs	Authenticode PE Image Hash	9	String	testo	FileHash
+Application Usage	Installed Programs	Issuer	10	String	testo	None
+Application Usage	Installed Programs	Signature	11	String	testo	None
+Application Usage	Installed Programs	Digest Algorithm	12	String	testo	None
+Application Usage	Installed Programs	Encryption Algorithm	13	String	testo	None
+Application Usage	Installed Programs	Not Before Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	DateTime
+Application Usage	Installed Programs	Not After Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	DateTime
+Application Usage	Windows Defender Logs	File Name	0	String	testo	FileName
+Application Usage	Windows Defender Logs	File Path	1	String	testo	FilePath
+Application Usage	Windows Defender Logs	File System Created Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Application Usage	Windows Defender Logs	File System Last Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Application Usage	Windows Defender Logs	File System Last Modified Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastModifiedDateTime
+Application Usage	Windows Defender Logs	File Content	5	Attachment	(allegato)	None
+Communication	QQ	Message	0	String	testo	Content
+Communication	Skype Calls	Local Username	0	String	testo	PersonIdentifier
+Communication	Skype Calls	Call Initiator	1	String	testo	PersonIdentifier
+Communication	Skype Calls	Initiator Display Name	2	String	testo	PersonIdentifier
+Communication	Skype Calls	Recipient Name(s)	3	List	elenco	PersonRecipientIdentifierList
+Communication	Skype Calls	Call Participants	4	List	elenco	PersonIdentifierList
+Communication	Skype Calls	Started Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Communication	Skype Calls	Duration	6	String	testo	Duration
+Communication	Skype Calls	Metadata	7	String	testo	Content
+Communication	TorChat	Sender	0	String	testo	PersonSenderIdentifier
+Communication	TorChat	Conversation Partner	1	String	testo	PersonRecipientIdentifier
+Communication	TorChat	Local Date/Time - Local Time (yyyy-mm-dd)	2	String	testo	DateTimeLocal
+Communication	TorChat	Message	3	String	testo	Content
+Connected Devices	USB Devices	Device Class ID	0	String	testo	None
+Connected Devices	USB Devices	Serial Number	1	String	testo	DeviceIdentifier
+Connected Devices	USB Devices	Friendly Name	2	String	testo	DeviceIdentifier
+Connected Devices	USB Devices	Associated User Accounts	3	String	testo	PersonIdentifier
+Connected Devices	USB Devices	Last Assigned Drive Letter	4	String	testo	FilePath
+Connected Devices	USB Devices	Last Connected Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Connected Devices	USB Devices	First Connected Date/Time - Local Time (yyyy-mm-dd)	6	String	testo	DateTimeLocal
+Connected Devices	USB Devices	First Connect Since Reboot Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Connected Devices	USB Devices	Install Date/Time - UTC (yyyy-mm-dd)	8	DateTime	data	DateTime
+Connected Devices	USB Devices	First Install Date/Time - UTC (yyyy-mm-dd)	9	DateTime	data	DateTime
+Connected Devices	USB Devices	Last Insertion Date/Time - UTC (yyyy-mm-dd)	10	DateTime	data	DateTime
+Connected Devices	USB Devices	Last Removal Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	DateTime
+Connected Devices	USB Devices	Class	12	String	testo	None
+Connected Devices	USB Devices	Device Description	13	String	testo	None
+Connected Devices	USB Devices	Manufacturer	14	String	testo	None
+Connected Devices	USB Devices	Vendor ID	15	String	testo	None
+Connected Devices	USB Devices	Product ID	16	String	testo	None
+Connected Devices	USB Devices	Volume GUID	17	String	testo	DeviceIdentifier
+Connected Devices	USB Devices	VSN Decimal	18	String	testo	DeviceIdentifier
+Connected Devices	USB Devices	VSN Hex	19	String	testo	DeviceIdentifier
+Custom Artifacts	Carved Archives (content not searched)	File Name	0	String	testo	None
+Custom Artifacts	Carved Archives (content not searched)	Content	1	Attachment	(allegato)	Attachment
+Custom Artifacts	Carved Archives (content not searched)	File Extension	2	String	testo	None
+Custom Artifacts	Carved Archives (content not searched)	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Custom Artifacts	Carved Archives (content not searched)	Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Custom Artifacts	Carved Archives (content not searched)	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Custom Artifacts	Carved Archives (content not searched)	Size (Bytes)	6	Integer	intero	FileSize
+Custom Artifacts	Carved Archives (content not searched)	MD5 Hash	7	String	testo	Md5
+Custom Artifacts	Carved Archives (content not searched)	SHA1 Hash	8	String	testo	Sha1
+Custom Artifacts	Carved Archives (content not searched)	_externalFiles	9	Attachment	(allegato)	None
+Custom Artifacts	Carved Archives (content not searched)	_thumbnail	10	Attachment	(allegato)	Image
+Custom Artifacts	QuickBooks Files	File Name	0	String	testo	None
+Custom Artifacts	QuickBooks Files	Content	1	Attachment	(allegato)	Attachment
+Custom Artifacts	QuickBooks Files	File Extension	2	String	testo	None
+Custom Artifacts	QuickBooks Files	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Custom Artifacts	QuickBooks Files	Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Custom Artifacts	QuickBooks Files	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Custom Artifacts	QuickBooks Files	Size (Bytes)	6	Integer	intero	FileSize
+Custom Artifacts	QuickBooks Files	MD5 Hash	7	String	testo	Md5
+Custom Artifacts	QuickBooks Files	SHA1 Hash	8	String	testo	Sha1
+Custom Artifacts	QuickBooks Files	_externalFiles	9	Attachment	(allegato)	None
+Custom Artifacts	QuickBooks Files	_thumbnail	10	Attachment	(allegato)	Image
+Documents	Microsoft Excel Documents	Filename	0	String	testo	FilePath
+Documents	Microsoft Excel Documents	File	1	Attachment	(allegato)	Document
+Documents	Microsoft Excel Documents	File System Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Documents	Microsoft Excel Documents	File System Last Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Documents	Microsoft Excel Documents	File System Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Documents	Microsoft Excel Documents	Size (Bytes)	5	Integer	intero	FileSize
+Documents	Microsoft Excel Documents	Title	6	String	testo	Title
+Documents	Microsoft Excel Documents	Saved Size (Bytes)	7	Integer	intero	FileSize
+Documents	Microsoft Excel Documents	Subject	8	String	testo	Title
+Documents	Microsoft Excel Documents	Authors	9	String	testo	PersonIdentifierList
+Documents	Microsoft Excel Documents	Keywords	10	String	testo	None
+Documents	Microsoft Excel Documents	Comment	11	String	testo	None
+Documents	Microsoft Excel Documents	Last Author	12	String	testo	PersonIdentifier
+Documents	Microsoft Excel Documents	Last Printed Date/Time - UTC (yyyy-mm-dd)	13	DateTime	data	DateTime
+Documents	Microsoft Excel Documents	Last Modified Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	LastModifiedDateTime
+Documents	Microsoft Excel Documents	Created Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	CreationDateTime
+Documents	Microsoft Excel Documents	Company	16	String	testo	PersonDescriptor
+Documents	Microsoft Excel Documents	MD5 Hash	17	String	testo	FileHash
+Documents	Microsoft Excel Documents	SHA1 Hash	18	String	testo	FileHash
+Documents	Microsoft Excel Documents	_ext	19	String	testo	None
+Documents	Microsoft PowerPoint Documents	Filename	0	String	testo	FilePath
+Documents	Microsoft PowerPoint Documents	File	1	Attachment	(allegato)	Document
+Documents	Microsoft PowerPoint Documents	File System Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Documents	Microsoft PowerPoint Documents	File System Last Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Documents	Microsoft PowerPoint Documents	File System Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Documents	Microsoft PowerPoint Documents	Size (Bytes)	5	Integer	intero	FileSize
+Documents	Microsoft PowerPoint Documents	Title	6	String	testo	Title
+Documents	Microsoft PowerPoint Documents	Saved Size (Bytes)	7	Integer	intero	FileSize
+Documents	Microsoft PowerPoint Documents	Subject	8	String	testo	Title
+Documents	Microsoft PowerPoint Documents	Authors	9	String	testo	PersonIdentifierList
+Documents	Microsoft PowerPoint Documents	Keywords	10	String	testo	None
+Documents	Microsoft PowerPoint Documents	Comment	11	String	testo	None
+Documents	Microsoft PowerPoint Documents	Last Author	12	String	testo	PersonIdentifier
+Documents	Microsoft PowerPoint Documents	Last Printed Date/Time - UTC (yyyy-mm-dd)	13	DateTime	data	DateTime
+Documents	Microsoft PowerPoint Documents	Last Modified Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	LastModifiedDateTime
+Documents	Microsoft PowerPoint Documents	Created Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	CreationDateTime
+Documents	Microsoft PowerPoint Documents	Company	16	String	testo	PersonDescriptor
+Documents	Microsoft PowerPoint Documents	MD5 Hash	17	String	testo	FileHash
+Documents	Microsoft PowerPoint Documents	SHA1 Hash	18	String	testo	FileHash
+Documents	Microsoft PowerPoint Documents	_ext	19	String	testo	None
+Documents	Microsoft Word Documents	Filename	0	String	testo	FilePath
+Documents	Microsoft Word Documents	File	1	Attachment	(allegato)	Document
+Documents	Microsoft Word Documents	File System Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Documents	Microsoft Word Documents	File System Last Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Documents	Microsoft Word Documents	File System Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Documents	Microsoft Word Documents	Size (Bytes)	5	Integer	intero	FileSize
+Documents	Microsoft Word Documents	Title	6	String	testo	Title
+Documents	Microsoft Word Documents	Saved Size (Bytes)	7	Integer	intero	FileSize
+Documents	Microsoft Word Documents	Subject	8	String	testo	Title
+Documents	Microsoft Word Documents	Authors	9	String	testo	PersonIdentifierList
+Documents	Microsoft Word Documents	Keywords	10	String	testo	None
+Documents	Microsoft Word Documents	Comment	11	String	testo	None
+Documents	Microsoft Word Documents	Last Author	12	String	testo	PersonIdentifier
+Documents	Microsoft Word Documents	Last Printed Date/Time - UTC (yyyy-mm-dd)	13	DateTime	data	DateTime
+Documents	Microsoft Word Documents	Last Modified Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	LastModifiedDateTime
+Documents	Microsoft Word Documents	Created Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	CreationDateTime
+Documents	Microsoft Word Documents	Company	16	String	testo	PersonDescriptor
+Documents	Microsoft Word Documents	MD5 Hash	17	String	testo	FileHash
+Documents	Microsoft Word Documents	SHA1 Hash	18	String	testo	FileHash
+Documents	Microsoft Word Documents	_ext	19	String	testo	None
+Documents	PDF Documents	Filename	0	String	testo	FilePath
+Documents	PDF Documents	Title	1	String	testo	Title
+Documents	PDF Documents	Authors	2	String	testo	PersonIdentifierList
+Documents	PDF Documents	Last Modified Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Documents	PDF Documents	File System Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Documents	PDF Documents	File System Last Accessed Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastAccessDateTime
+Documents	PDF Documents	File System Last Modified Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	LastModifiedDateTime
+Documents	PDF Documents	Size (Bytes)	7	Integer	intero	FileSize
+Documents	PDF Documents	Saved Size (Bytes)	8	Integer	intero	FileSize
+Documents	PDF Documents	Subject	9	String	testo	Title
+Documents	PDF Documents	Keywords	10	String	testo	None
+Documents	PDF Documents	Created Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	CreationDateTime
+Documents	PDF Documents	MD5 Hash	12	String	testo	DataIdentifier
+Documents	PDF Documents	SHA1 Hash	13	String	testo	DataIdentifier
+Documents	PDF Documents	File	14	Attachment	(allegato)	Document
+Documents	RTF Documents	Filename	0	String	testo	Title
+Documents	RTF Documents	Last Modified Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastModifiedDateTime
+Documents	RTF Documents	Last Accessed Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Documents	RTF Documents	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Documents	RTF Documents	File Content	4	Attachment	(allegato)	Document
+Documents	RTF Documents	File Size (Bytes)	5	Integer	intero	FileSize
+Documents	RTF Documents	MD5 Hash	6	String	testo	DataIdentifier
+Documents	RTF Documents	SHA1 Hash	7	String	testo	DataIdentifier
+Documents	Text Documents	Filename	0	String	testo	Title
+Documents	Text Documents	Size (Bytes)	1	Integer	intero	FileSize
+Documents	Text Documents	Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Documents	Text Documents	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Documents	Text Documents	Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Documents	Text Documents	MD5 Hash	5	String	testo	FileHash
+Documents	Text Documents	SHA1 Hash	6	String	testo	FileHash
+Documents	Text Documents	File Content	7	Attachment	(allegato)	Document
+Email & Calendar	EML(X) Files	To	0	List	elenco	PersonRecipientIdentifierList
+Email & Calendar	EML(X) Files	From	1	String	testo	PersonSenderIdentifier
+Email & Calendar	EML(X) Files	Sender	2	String	testo	PersonIdentifier
+Email & Calendar	EML(X) Files	Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	SentDateTime
+Email & Calendar	EML(X) Files	Subject	4	String	testo	Title
+Email & Calendar	EML(X) Files	Body	5	String	testo	HtmlContent
+Email & Calendar	EML(X) Files	CC	6	List	elenco	PersonRecipientIdentifierList
+Email & Calendar	EML(X) Files	BCC	7	List	elenco	PersonRecipientIdentifierList
+Email & Calendar	EML(X) Files	Headers	8	String	testo	EmailHeaders
+Email & Calendar	EML(X) Files	Importance	9	String	testo	MessageImportance
+Email & Calendar	EML(X) Files	Last Read Date/Time - UTC (yyyy-mm-dd)	10	DateTime	data	DateTime
+Email & Calendar	EML(X) Files	MD5 Hash	11	String	testo	DataIdentifier
+Email & Calendar	EML(X) Files	SHA1 Hash	12	String	testo	DataIdentifier
+Email & Calendar	EML(X) Files	Attachment Name(s)	13	String	testo	FileName
+Email & Calendar	EML(X) Files	_attachmentData	14	Attachment	(allegato)	Attachment
+Email & Calendar	EML(X) Files	_bodyType	15	String	testo	BodyType
+Email & Calendar	EML(X) Files	_rawData	16	Attachment	(allegato)	Attachment
+Encryption & Credentials	Encrypted Files	File Name	0	String	testo	FilePath
+Encryption & Credentials	Encrypted Files	File Size (Bytes)	1	Integer	intero	FileSize
+Encryption & Credentials	Encrypted Files	Detected File Type	2	String	testo	None
+Encryption & Credentials	Encrypted Files	File Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Encryption & Credentials	Encrypted Files	File Modified Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastModifiedDateTime
+Encryption & Credentials	Encrypted Files	File Accessed Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastAccessDateTime
+Encryption & Credentials	Encrypted Files	MD5 Hash	6	String	testo	FileHash
+Encryption & Credentials	Encrypted Files	SHA1 Hash	7	String	testo	FileHash
+Encryption & Credentials	Encrypted Files	_externalFiles	8	Attachment	(allegato)	None
+Encryption & Credentials	Encryption / Anti-forensics Tools	Filename	0	String	testo	Filepath
+Encryption & Credentials	Encryption / Anti-forensics Tools	Software	1	String	testo	None
+Encryption & Credentials	Encryption / Anti-forensics Tools	Created Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Encryption & Credentials	Encryption / Anti-forensics Tools	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Encryption & Credentials	Encryption / Anti-forensics Tools	Modified Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastModifiedDateTime
+Location & Travel	Google Maps	Search Query	0	String	testo	SearchTerm
+Location & Travel	Google Maps	Starting Location	1	String	testo	Location
+Location & Travel	Google Maps	Latitude	2	String	testo	Latitude
+Location & Travel	Google Maps	Longitude	3	String	testo	Longitude
+Location & Travel	Google Maps	Location Type	4	String	testo	Location
+Location & Travel	Google Maps	Source Address	5	String	testo	Location
+Location & Travel	Google Maps	Destination Address	6	String	testo	Location
+Location & Travel	Google Maps	Route Type	7	String	testo	None
+Location & Travel	Google Maps	Additional Address	8	String	testo	Location
+Media	AMR Files	File Name	0	String	testo	FileName
+Media	AMR Files	Size (Bytes)	1	Integer	intero	None
+Media	AMR Files	MD5 Hash	2	String	testo	DataIdentifier
+Media	AMR Files	SHA1 Hash	3	String	testo	DataIdentifier
+Media	AMR Files	Audio	4	Attachment	(allegato)	Audio
+Media	AMR Files	Media Duration (Seconds)	5	Float	reale	Duration
+Media	Audio	File Name	0	String	testo	Title
+Media	Audio	File Extension	1	String	testo	None
+Media	Audio	Created Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Media	Audio	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Media	Audio	Last Modified Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Media	Audio	File Size (Bytes)	5	Integer	intero	FileSize
+Media	Audio	MD5 Hash	6	String	testo	DataIdentifier
+Media	Audio	SHA1 Hash	7	String	testo	DataIdentifier
+Media	Audio	_externalFiles	8	Attachment	(allegato)	Audio
+Media	Audio	Exif Extraction Status	9	String	testo	ExifExtractionStatus
+Media	Audio	Media Duration (Seconds)	10	Float	reale	Duration
+Media	Audio	Exif Create Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	CreationDateTime
+Media	Audio	Exif Modified Date/Time - UTC (yyyy-mm-dd)	12	DateTime	data	LastModifiedDateTime
+Media	Audio	Timezone	13	String	testo	ExifTimeZone
+Media	Audio	Software	14	String	testo	None
+Media	Audio	Latitude	15	Float	reale	Latitude
+Media	Audio	Longitude	16	Float	reale	Longitude
+Media	Audio	Altitude (meters)	17	Float	reale	None
+Media	Audio	Exif Data	18	String	testo	None
+Media	Carved Audio	File Name	0	String	testo	None
+Media	Carved Audio	Content	1	Attachment	(allegato)	Attachment
+Media	Carved Audio	File Extension	2	String	testo	None
+Media	Carved Audio	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Media	Carved Audio	Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Media	Carved Audio	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Media	Carved Audio	Size (Bytes)	6	Integer	intero	FileSize
+Media	Carved Audio	MD5 Hash	7	String	testo	Md5
+Media	Carved Audio	SHA1 Hash	8	String	testo	Sha1
+Media	Carved Audio	_externalFiles	9	Attachment	(allegato)	None
+Media	Carved Audio	_thumbnail	10	Attachment	(allegato)	Image
+Media	Photoshop Files	File Name	0	String	testo	None
+Media	Photoshop Files	Content	1	Attachment	(allegato)	Attachment
+Media	Photoshop Files	File Extension	2	String	testo	None
+Media	Photoshop Files	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Media	Photoshop Files	Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Media	Photoshop Files	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Media	Photoshop Files	Size (Bytes)	6	Integer	intero	FileSize
+Media	Photoshop Files	MD5 Hash	7	String	testo	Md5
+Media	Photoshop Files	SHA1 Hash	8	String	testo	Sha1
+Media	Photoshop Files	_externalFiles	9	Attachment	(allegato)	None
+Media	Photoshop Files	_thumbnail	10	Attachment	(allegato)	Image
+Media	Pictures	Image	0	Attachment	(allegato)	Image
+Media	Pictures	File Name	1	String	testo	FileName
+Media	Pictures	File Extension	2	String	testo	FileExtension
+Media	Pictures	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Media	Pictures	Last Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastAccessDateTime
+Media	Pictures	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastModifiedDateTime
+Media	Pictures	Size (Bytes)	6	Integer	intero	FileSize
+Media	Pictures	Skin Tone Percentage	7	Float	reale	SkinTonePercentage
+Media	Pictures	Original Width	8	Integer	intero	None
+Media	Pictures	Original Height	9	Integer	intero	None
+Media	Pictures	Exif Extraction Status	10	String	testo	ExifExtractionStatus
+Media	Pictures	Created Date/Time - Local Time (yyyy-mm-dd)	11	DateTime	data	CreationDateTimeLocal
+Media	Pictures	Date/Time Original - Local Time (yyyy-mm-dd)	12	DateTime	data	DateTimeLocal
+Media	Pictures	Modified Date/Time - Local Time	13	DateTime	data	DateTimeLocal
+Media	Pictures	Timezone	14	String	testo	ExifTimeZone
+Media	Pictures	Software	15	String	testo	None
+Media	Pictures	Make	16	String	testo	CameraMake
+Media	Pictures	Model	17	String	testo	CameraModel
+Media	Pictures	Camera Serial Number	18	String	testo	DeviceIdentifier
+Media	Pictures	Lens Model	19	String	testo	LensModel
+Media	Pictures	Lens Serial Number	20	String	testo	DeviceIdentifier
+Media	Pictures	Latitude	21	String	testo	Latitude
+Media	Pictures	GPS Latitude	22	String	testo	Location
+Media	Pictures	GPS Latitude Reference	23	String	testo	None
+Media	Pictures	Longitude	24	String	testo	Longitude
+Media	Pictures	GPS Longitude	25	String	testo	Location
+Media	Pictures	GPS Longitude Reference	26	String	testo	None
+Media	Pictures	Altitude (meters)	27	Float	reale	None
+Media	Pictures	Exif Data	28	String	testo	None
+Media	Pictures	MD5 Hash	29	String	testo	DataIdentifier
+Media	Pictures	SHA1 Hash	30	String	testo	DataIdentifier
+Media	Pictures	PhotoDNA Hash	31	String	testo	PhotoDnaHash
+Media	Pictures	Category	32	String	testo	None
+Media	Pictures	_thumbnail	33	Attachment	(allegato)	Image
+Media	Pictures	_rawData	34	Attachment	(allegato)	RawData
+Media	Pictures	_externalFiles	35	Attachment	(allegato)	Image
+Media	Videos	Image	0	Attachment	(allegato)	Image
+Media	Videos	_thumbnail	0	Attachment	(allegato)	Image
+Media	Videos	File Name	1	String	testo	Title
+Media	Videos	File Extension	2	String	testo	FileExtension
+Media	Videos	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Media	Videos	Last Accessed Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastAccessDateTime
+Media	Videos	Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastModifiedDateTime
+Media	Videos	File Size (Bytes)	6	Integer	intero	FileSize
+Media	Videos	Skin Tone Percentage	7	Float	reale	SkinTonePercentage
+Media	Videos	Exif Extraction Status	8	String	testo	ExifExtractionStatus
+Media	Videos	Media Duration (Seconds)	9	Float	reale	Duration
+Media	Videos	Original Width	10	Integer	intero	None
+Media	Videos	Original Height	11	Integer	intero	None
+Media	Videos	Exif Create Date/Time - UTC (yyyy-mm-dd)	12	DateTime	data	CreationDateTime
+Media	Videos	Exif Creation Date/Time - UTC (yyyy-mm-dd)	13	DateTime	data	CreationDateTime
+Media	Videos	Exif Modified Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	LastModifiedDateTime
+Media	Videos	Timezone	15	String	testo	ExifTimeZone
+Media	Videos	Software	16	String	testo	None
+Media	Videos	Make	17	String	testo	CameraMake
+Media	Videos	Model	18	String	testo	CameraModel
+Media	Videos	Camera Serial Number	19	String	testo	DeviceIdentifier
+Media	Videos	Lens Model	20	String	testo	LensModel
+Media	Videos	Lens Serial Number	21	String	testo	DeviceIdentifier
+Media	Videos	Latitude	22	Float	reale	Latitude
+Media	Videos	Longitude	23	Float	reale	Longitude
+Media	Videos	Altitude (meters)	24	Float	reale	None
+Media	Videos	MD5 Hash	25	String	testo	DataIdentifier
+Media	Videos	SHA1 Hash	26	String	testo	DataIdentifier
+Media	Videos	Category	27	String	testo	None
+Media	Videos	Content Format	28	String	testo	VideoContentFormat
+Media	Videos	Container Format	29	String	testo	VideoContainerFormat
+Media	Videos	Saved Video Size (Bytes)	30	Integer	intero	FileSize
+Media	Videos	Exif Data	31	String	testo	None
+Media	Videos	_Video	32	Attachment	(allegato)	Video
+Operating System	$LogFile Analysis	File Operation	0	String	testo	None
+Operating System	$LogFile Analysis	Event Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	DateTime
+Operating System	$LogFile Analysis	MFT Record Number	2	Integer	intero	FileSystemIdentifier
+Operating System	$LogFile Analysis	MFT Reference Number	3	Integer	intero	FileSystemIdentifier
+Operating System	$LogFile Analysis	Update Sequence Numbers	4	String	testo	None
+Operating System	$LogFile Analysis	Starting LSN	5	Integer	intero	None
+Operating System	$LogFile Analysis	Original Short File Name	6	String	testo	Filepath
+Operating System	$LogFile Analysis	Original File Name	7	String	testo	Filepath
+Operating System	$LogFile Analysis	Original MFT Modified Date/Time - UTC (yyyy-mm-dd)	8	DateTime	data	LastModifiedDateTime
+Operating System	$LogFile Analysis	Original Created Date/Time - UTC (yyyy-mm-dd)	9	DateTime	data	CreationDateTime
+Operating System	$LogFile Analysis	Original Modified Date/Time - UTC (yyyy-mm-dd)	10	DateTime	data	LastModifiedDateTime
+Operating System	$LogFile Analysis	Original Accessed Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	LastAccessDateTime
+Operating System	$LogFile Analysis	Original Parent MFT Record Number	12	Integer	intero	FileSystemIdentifier
+Operating System	$LogFile Analysis	Original Parent MFT Reference Number	13	Integer	intero	FileSystemIdentifier
+Operating System	$LogFile Analysis	Current Short File Name	14	String	testo	Filepath
+Operating System	$LogFile Analysis	Current File Name	15	String	testo	Filepath
+Operating System	$LogFile Analysis	Current MFT Modified Date/Time - UTC (yyyy-mm-dd)	16	DateTime	data	LastModifiedDateTime
+Operating System	$LogFile Analysis	Current Created Date/Time - UTC (yyyy-mm-dd)	17	DateTime	data	CreationDateTime
+Operating System	$LogFile Analysis	Current Modified Date/Time - UTC (yyyy-mm-dd)	18	DateTime	data	LastModifiedDateTime
+Operating System	$LogFile Analysis	Current Accessed Date/Time - UTC (yyyy-mm-dd)	19	DateTime	data	LastAccessDateTime
+Operating System	$LogFile Analysis	Current Parent MFT Record Number	20	Integer	intero	FileSystemIdentifier
+Operating System	$LogFile Analysis	Current Parent MFT Reference Number	21	Integer	intero	FileSystemIdentifier
+Operating System	AutoRun Items	File Name	0	String	testo	FileName
+Operating System	AutoRun Items	File Path	1	String	testo	FilePath
+Operating System	AutoRun Items	Command	2	String	testo	None
+Operating System	AutoRun Items	Type	3	String	testo	None
+Operating System	AutoRun Items	Trigger Condition	4	String	testo	None
+Operating System	AutoRun Items	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastModifiedDateTime
+Operating System	AutoRun Items	Enabled	6	String	testo	None
+Operating System	AutoRun Items	Has Embedded Signature	7	String	testo	None
+Operating System	AutoRun Items	MD5 Hash	8	String	testo	Md5Hash
+Operating System	AutoRun Items	Authenticode PE Image Hash	9	String	testo	FileHash
+Operating System	AutoRun Items	Signature	10	String	testo	None
+Operating System	AutoRun Items	Issuer	11	String	testo	None
+Operating System	AutoRun Items	Metadata	12	String	testo	None
+Operating System	Default Browser	Program ID	0	String	testo	Browser
+Operating System	Default Browser	Browser Name	1	String	testo	Browser
+Operating System	File Associations	File Name	0	String	testo	FileName
+Operating System	File Associations	File Path	1	String	testo	FilePath
+Operating System	File Associations	Command	2	String	testo	None
+Operating System	File Associations	File Type	3	String	testo	None
+Operating System	File Associations	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastModifiedDateTime
+Operating System	File Associations	Has Embedded Signature	5	String	testo	None
+Operating System	File Associations	MD5 Hash	6	String	testo	Md5Hash
+Operating System	File Associations	Authenticode PE Image Hash	7	String	testo	FileHash
+Operating System	File Associations	Issuer	8	String	testo	None
+Operating System	File Associations	Signature	9	String	testo	None
+Operating System	File System Information	ID	0	String	testo	None
+Operating System	File System Information	Volume Serial Number	1	String	testo	DeviceIdentifier
+Operating System	File System Information	Full Volume Serial Number	2	String	testo	DeviceIdentifier
+Operating System	File System Information	File System	3	String	testo	None
+Operating System	File System Information	Sectors per cluster	4	Integer	intero	None
+Operating System	File System Information	Bytes per sector	5	Integer	intero	None
+Operating System	File System Information	Starting Sector	6	Integer	intero	None
+Operating System	File System Information	Ending Sector	7	Integer	intero	None
+Operating System	File System Information	Total Sectors	8	Integer	intero	None
+Operating System	File System Information	Total Clusters	9	Integer	intero	None
+Operating System	File System Information	Free Clusters	10	Integer	intero	None
+Operating System	File System Information	Total Capacity (Bytes)	11	Integer	intero	None
+Operating System	File System Information	Unallocated Area (Bytes)	12	Integer	intero	None
+Operating System	File System Information	Allocated Area (Bytes)	13	Integer	intero	None
+Operating System	File System Information	Volume Name	14	String	testo	DeviceIdentifier
+Operating System	File System Information	Volume Offset (Bytes)	15	Integer	intero	None
+Operating System	File System Information	Drive Type	16	String	testo	None
+Operating System	Jump Lists	App ID	0	String	testo	None
+Operating System	Jump Lists	Potential App Name	1	String	testo	ApplicationName
+Operating System	Jump Lists	Linked Path	2	String	testo	Filepath
+Operating System	Jump Lists	Arguments	3	String	testo	None
+Operating System	Jump Lists	Volume Name	4	String	testo	DeviceIdentifier
+Operating System	Jump Lists	Volume Serial Number	5	String	testo	DeviceIdentifier
+Operating System	Jump Lists	Target File Created Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	CreationDateTime
+Operating System	Jump Lists	Target File Last Modified Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Operating System	Jump Lists	Target File Last Accessed Date/Time - UTC (yyyy-mm-dd)	8	DateTime	data	LastAccessDateTime
+Operating System	Jump Lists	Jump List Type	9	String	testo	None
+Operating System	Jump Lists	Drive Type	10	String	testo	None
+Operating System	Jump Lists	Target NetBIOS Name	11	String	testo	None
+Operating System	Jump Lists	Target MAC Address	12	String	testo	DeviceIdentifier
+Operating System	Jump Lists	Target File Size (Bytes)	13	Integer	intero	FileSize
+Operating System	Jump Lists	Last Access Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	LastAccessDateTime
+Operating System	Jump Lists	Entry ID	15	Integer	intero	None
+Operating System	Jump Lists	Data	16	String	testo	None
+Operating System	Jump Lists	NetBIOS Name	17	String	testo	None
+Operating System	Jump Lists	Pin Status	18	String	testo	None
+Operating System	Jump Lists	Access Count	19	Integer	intero	None
+Operating System	Known DLLs	File Name	0	String	testo	Filepath
+Operating System	Known DLLs	DLL Directory	1	String	testo	Filepath
+Operating System	Known DLLs	DLL Directory32	2	String	testo	Filepath
+Operating System	Known DLLs	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Operating System	LNK Files	Linked Path	0	String	testo	FilePath
+Operating System	LNK Files	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	LNK Files	Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	LNK Files	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Operating System	LNK Files	Target File Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Operating System	LNK Files	Target File Last Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Operating System	LNK Files	Target File Last Accessed Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	LastAccessDateTime
+Operating System	LNK Files	Arguments	7	String	testo	None
+Operating System	LNK Files	Target Attributes	8	String	testo	None
+Operating System	LNK Files	Drive Type	9	String	testo	None
+Operating System	LNK Files	Volume Serial Number	10	String	testo	DeviceIdentifier
+Operating System	LNK Files	Volume Name	11	String	testo	DeviceIdentifier
+Operating System	LNK Files	Show Command	12	String	testo	None
+Operating System	LNK Files	Net Bios Name	13	String	testo	None
+Operating System	LNK Files	MAC Address	14	String	testo	DeviceIdentifier
+Operating System	LNK Files	Target File Size (Bytes)	15	Integer	intero	FileSize
+Operating System	MRU Folder Access	Application Name	0	String	testo	ApplicationName
+Operating System	MRU Folder Access	Folder Accessed	1	String	testo	None
+Operating System	MRU Folder Access	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	MRU Folder Access	Registry Order	3	Integer	intero	None
+Operating System	MRU Folder Access	Value Name	4	String	testo	None
+Operating System	MRU Folder Access	_bagmrupath	5	String	testo	None
+Operating System	MRU Opened/Saved Files	File Name	0	String	testo	None
+Operating System	MRU Opened/Saved Files	File Path	1	String	testo	Filepath
+Operating System	MRU Opened/Saved Files	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	MRU Opened/Saved Files	Registry Order	3	Integer	intero	None
+Operating System	MRU Opened/Saved Files	Value Name	4	String	testo	None
+Operating System	MRU Opened/Saved Files	_bagmrupath	5	String	testo	None
+Operating System	MRU Recent Files And Folders	File/Folder Name	0	String	testo	None
+Operating System	MRU Recent Files And Folders	File/Folder Link	1	String	testo	None
+Operating System	MRU Recent Files And Folders	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	MRU Recent Files And Folders	Registry Order	3	Integer	intero	None
+Operating System	MRU Recent Files And Folders	Value Name	4	String	testo	None
+Operating System	MRU Recent Files And Folders	_bagmrupath	5	String	testo	None
+Operating System	MUICache	File Name	0	String	testo	Filepath
+Operating System	MUICache	File Path	1	String	testo	Filepath
+Operating System	MUICache	Data	2	String	testo	RawData
+Operating System	Network Interfaces (Registry)	Adapter Name	0	String	testo	None
+Operating System	Network Interfaces (Registry)	MAC Address	1	String	testo	DeviceIdentifier
+Operating System	Network Interfaces (Registry)	Description	2	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP Enabled?	3	String	testo	None
+Operating System	Network Interfaces (Registry)	IPv4 Address	4	String	testo	DeviceIdentifier
+Operating System	Network Interfaces (Registry)	IPv4 Subnet Mask	5	String	testo	None
+Operating System	Network Interfaces (Registry)	Default Gateway(s)	6	String	testo	None
+Operating System	Network Interfaces (Registry)	DNS Server(s)	7	String	testo	None
+Operating System	Network Interfaces (Registry)	DNS Domain	8	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP IPv4 Address	9	String	testo	DeviceIdentifier
+Operating System	Network Interfaces (Registry)	DHCP IPv4 Subnet Mask	10	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP Default Gateway(s)	11	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP DNS Server(s)	12	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP Server	13	String	testo	None
+Operating System	Network Interfaces (Registry)	DHCP DNS Domain	14	String	testo	None
+Operating System	Network Interfaces (Registry)	Lease Obtained Date/Time - UTC (yyyy-mm-dd)	15	DateTime	data	DateTime
+Operating System	Network Interfaces (Registry)	Lease Expires Date/Time - UTC (yyyy-mm-dd)	16	DateTime	data	DateTime
+Operating System	Network Profiles	Profile Name	0	String	testo	Title
+Operating System	Network Profiles	Network Name (SSID)	1	String	testo	Title
+Operating System	Network Profiles	Profile Created Date/Time - Local Time (yyyy-mm-dd)	2	DateTime	data	CreationDateTimeLocal
+Operating System	Network Profiles	Last Connected Date/Time - Local Time (yyyy-mm-dd)	3	DateTime	data	DateTimeLocal
+Operating System	Network Profiles	DNS	4	String	testo	None
+Operating System	Network Profiles	Default Gateway MAC	5	String	testo	DeviceIdentifier
+Operating System	Network Profiles	Broadcast SSID	6	String	testo	None
+Operating System	Network Profiles	Connection Type	7	String	testo	None
+Operating System	Network Profiles	Connection Mode	8	String	testo	None
+Operating System	Network Profiles	Authentication	9	String	testo	None
+Operating System	Network Profiles	Encryption	10	String	testo	None
+Operating System	Network Profiles	Password	11	String	testo	Password
+Operating System	Operating System Information	Operating System	0	String	testo	None
+Operating System	Operating System Information	Version Number	1	String	testo	None
+Operating System	Operating System Information	Installed/Updated Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	Operating System Information	Product Key	3	String	testo	None
+Operating System	Operating System Information	Owner	4	String	testo	PersonIdentifier
+Operating System	Operating System Information	Displayed Computer Name	5	String	testo	DeviceIdentifier
+Operating System	Operating System Information	Computer Name	6	String	testo	DeviceIdentifier
+Operating System	Operating System Information	Domain	7	String	testo	None
+Operating System	Operating System Information	DHCP DNS Server(s)	8	List	elenco	None
+Operating System	Operating System Information	Operating System Version	9	String	testo	None
+Operating System	Operating System Information	Build Number	10	String	testo	None
+Operating System	Operating System Information	Product ID	11	String	testo	None
+Operating System	Operating System Information	Last Service Pack	12	String	testo	None
+Operating System	Operating System Information	Organization	13	String	testo	PersonDescriptor
+Operating System	Operating System Information	Last Shutdown Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	DateTime
+Operating System	Operating System Information	System Root	15	String	testo	Filepath
+Operating System	Operating System Information	Path	16	String	testo	Filepath
+Operating System	Operating System Information	Last Access Time Enabled	17	String	testo	None
+Operating System	Operating System Information	Control Set Type	18	String	testo	None
+Operating System	Prefetch Files - Windows 8/10/11	Application Name	0	String	testo	ProgramName
+Operating System	Prefetch Files - Windows 8/10/11	Application Path	1	String	testo	FilePath
+Operating System	Prefetch Files - Windows 8/10/11	Application Run Count	2	Integer	intero	None
+Operating System	Prefetch Files - Windows 8/10/11	File Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Operating System	Prefetch Files - Windows 8/10/11	Last Run Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastAccessDateTime
+Operating System	Prefetch Files - Windows 8/10/11	File Hash	5	String	testo	FileHash
+Operating System	Prefetch Files - Windows 8/10/11	2nd Last Run Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	3rd Last Run Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	4th Last Run Date/Time - UTC (yyyy-mm-dd)	8	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	5th Last Run Date/Time - UTC (yyyy-mm-dd)	9	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	6th Last Run Date/Time - UTC (yyyy-mm-dd)	10	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	7th Last Run Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	8th Last Run Date/Time - UTC (yyyy-mm-dd)	12	DateTime	data	DateTime
+Operating System	Prefetch Files - Windows 8/10/11	Volume Name	13	String	testo	DeviceIdentifier
+Operating System	Prefetch Files - Windows 8/10/11	Volume Created Date/Time - UTC (yyyy-mm-dd)	14	DateTime	data	CreationDateTime
+Operating System	Prefetch Files - Windows 8/10/11	Volume 2 Name	15	String	testo	DeviceIdentifier
+Operating System	Prefetch Files - Windows 8/10/11	Volume 2 Created Date/Time - UTC (yyyy-mm-dd)	16	DateTime	data	CreationDateTime
+Operating System	Prefetch Files - Windows 8/10/11	File	17	Attachment	(allegato)	None
+Operating System	Prefetch Files - Windows 8/10/11	Directory	18	Attachment	(allegato)	None
+Operating System	Program Compatibility Assistant Records	File Name	0	String	testo	FileName
+Operating System	Program Compatibility Assistant Records	File Path	1	String	testo	FilePath
+Operating System	Program Compatibility Assistant Records	Last Execution Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	Program Compatibility Assistant Records	AmCache Program ID	3	String	testo	None
+Operating System	Program Compatibility Assistant Records	File Version	4	String	testo	FilePath
+Operating System	Program Compatibility Assistant Records	Software Vendor Name	5	String	testo	None
+Operating System	Program Compatibility Assistant Records	Exit Code Value	6	String	testo	None
+Operating System	Scheduled Tasks	Name	0	String	testo	PackageName
+Operating System	Scheduled Tasks	Command	1	List	elenco	Filepath
+Operating System	Scheduled Tasks	Author	2	String	testo	DisableExtraction
+Operating System	Scheduled Tasks	Created Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	CreationDateTimeLocal
+Operating System	Scheduled Tasks	Run As	4	String	testo	None
+Operating System	Scheduled Tasks	Last Run Date/Time - Local Time (yyyy-mm-dd)	5	String	testo	DateTimeLocal
+Operating System	Scheduled Tasks	Privilege Level	6	String	testo	None
+Operating System	Scheduled Tasks	Description	7	String	testo	None
+Operating System	Scheduled Tasks	Status	8	String	testo	None
+Operating System	Scheduled Tasks	Triggers	9	String	testo	None
+Operating System	Scheduled Tasks	Actions	10	String	testo	None
+Operating System	Scheduled Tasks	Run Options	11	String	testo	None
+Operating System	Scheduled Tasks	Hidden	12	String	testo	None
+Operating System	Scheduled Tasks	File	13	String	testo	Content
+Operating System	Shellbags	Path	0	String	testo	FilePath
+Operating System	Shellbags	First Interaction Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	DateTime
+Operating System	Shellbags	Last Interaction Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Operating System	Shellbags	Mode	3	String	testo	None
+Operating System	Shellbags	Modified Date/Time - Local Time	4	DateTime	data	DateTimeLocal
+Operating System	Shellbags	Last Access Date/Time - Local Time	5	DateTime	data	DateTimeLocal
+Operating System	Shellbags	Created Date/Time - Local Time (yyyy-mm-dd)	6	DateTime	data	DateTimeLocal
+Operating System	Shellbags	MFT Record Number	7	Integer	intero	FileSystemIdentifier
+Operating System	Shellbags	_bagmrupath	8	String	testo	None
+Operating System	Shim Cache	File Name	0	String	testo	Title
+Operating System	Shim Cache	File Path	1	String	testo	FilePath
+Operating System	Shim Cache	Last Run Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Operating System	Shim Cache	Key Last Updated Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Operating System	Shim Cache	File Size (Bytes)	4	Integer	intero	FileSize
+Operating System	Shim Cache	Executed Flag	5	String	testo	None
+Operating System	Startup Items	Program Name	0	String	testo	ProgramName
+Operating System	Startup Items	Path	1	String	testo	FilePath
+Operating System	Startup Items	Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Operating System	Startup Items	Type	3	String	testo	None
+Operating System	Startup Items	Has Embedded Signature	4	String	testo	None
+Operating System	Startup Items	MD5 Hash	5	String	testo	Md5Hash
+Operating System	Startup Items	Authenticode PE Image Hash	6	String	testo	FileHash
+Operating System	Startup Items	Issuer	7	String	testo	None
+Operating System	Startup Items	Signature	8	String	testo	None
+Operating System	System Services	Service Name	0	String	testo	ApplicationName
+Operating System	System Services	Service Type	1	String	testo	None
+Operating System	System Services	Start Type	2	String	testo	None
+Operating System	System Services	Service Location	3	String	testo	Filepath
+Operating System	System Services	Group	4	String	testo	None
+Operating System	System Services	Display Name	5	String	testo	None
+Operating System	System Services	Dependencies	6	String	testo	None
+Operating System	System Services	User Account	7	String	testo	None
+Operating System	System Services	Description	8	String	testo	None
+Operating System	System Services	Service Details	9	String	testo	None
+Operating System	System Services	Hosted	10	String	testo	None
+Operating System	System Services	Hosted Service	11	String	testo	Filepath
+Operating System	System Services	Hosted Service Parameters	12	String	testo	None
+Operating System	System Services	Registry Key Modified Date/Time - UTC (yyyy-mm-dd)	13	DateTime	data	LastModifiedDateTime
+Operating System	System Services	Error Control	14	String	testo	None
+Operating System	System Services	Tag	15	Integer	intero	None
+Operating System	Timezone Information	Standard Timezone Name	0	String	testo	None
+Operating System	Timezone Information	Current Timezone Offset (Minutes)	1	String	testo	None
+Operating System	Timezone Information	Daylight Timezone Name	2	String	testo	None
+Operating System	Timezone Information	Daylight Timezone Offset (Minutes)	3	String	testo	None
+Operating System	Timezone Information	Daylight Timezone Start Date/Time - Local Time (yyyy-mm-dd)	4	String	testo	DateTimeLocal
+Operating System	Timezone Information	Current Control Set	5	String	testo	None
+Operating System	Timezone Information	Failure Control Set	6	String	testo	None
+Operating System	Timezone Information	Last Known Good Control Set	7	String	testo	None
+Operating System	Timezone Information	Standard Timezone Offset (Minutes)	8	String	testo	None
+Operating System	Timezone Information	Standard Timezone Start Date/Time - Local Time (yyyy-mm-dd)	9	String	testo	DateTimeLocal
+Operating System	Timezone Information	Display	10	String	testo	None
+Operating System	User Accounts - Windows	User Name	0	String	testo	PersonIdentifier
+Operating System	User Accounts - Windows	Full Name	1	String	testo	PersonIdentifier
+Operating System	User Accounts - Windows	Type of User	2	String	testo	None
+Operating System	User Accounts - Windows	Security Identifier	3	String	testo	Account
+Operating System	User Accounts - Windows	Relative Identifier	4	String	testo	Account
+Operating System	User Accounts - Windows	Internet User Name	5	String	testo	PersonIdentifier
+Operating System	User Accounts - Windows	Internet UID	6	String	testo	Account
+Operating System	User Accounts - Windows	Profile Path	7	String	testo	FilePath
+Operating System	User Accounts - Windows	Last Local Login Date/Time - UTC (yyyy-mm-dd)	8	DateTime	data	LastAccessDateTime
+Operating System	User Accounts - Windows	Last Password Change Date/Time - UTC (yyyy-mm-dd)	9	DateTime	data	LastModifiedDateTime
+Operating System	User Accounts - Windows	Password Required	10	String	testo	None
+Operating System	User Accounts - Windows	Password Secured	11	String	testo	None
+Operating System	User Accounts - Windows	Password Hint	12	String	testo	None
+Operating System	User Accounts - Windows	LM Hash	13	String	testo	Password
+Operating System	User Accounts - Windows	NTLM Hash	14	String	testo	Password
+Operating System	User Accounts - Windows	Account Description	15	String	testo	None
+Operating System	User Accounts - Windows	User Group(s)	16	String	testo	None
+Operating System	User Accounts - Windows	Login Script	17	String	testo	None
+Operating System	User Accounts - Windows	Last Incorrect Password Login Date/Time - UTC (yyyy-mm-dd)	18	DateTime	data	DateTime
+Operating System	User Accounts - Windows	Local Login Count	19	Integer	intero	AccessCount
+Operating System	User Accounts - Windows	Account Disabled	20	String	testo	Account
+Operating System	User Accounts - Windows	Auto Logon	21	String	testo	Account
+Operating System	UserAssist	User Name	0	String	testo	PersonIdentifier
+Operating System	UserAssist	File Name	1	String	testo	Filepath
+Operating System	UserAssist	Application Run Count	2	Integer	intero	None
+Operating System	UserAssist	Last Run Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Operating System	UserAssist	Focus Count	4	Integer	intero	None
+Operating System	UserAssist	Focus (Seconds)	5	Integer	intero	None
+Operating System	Windows Event Logs	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs	Event Type	1	String	testo	None
+Operating System	Windows Event Logs	Security Identifier	2	String	testo	PersonIdentifier
+Operating System	Windows Event Logs	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs	Event Record ID	4	Integer	intero	None
+Operating System	Windows Event Logs	Event Description Summary	5	String	testo	None
+Operating System	Windows Event Logs	Level	6	String	testo	None
+Operating System	Windows Event Logs	Keywords	7	String	testo	None
+Operating System	Windows Event Logs	Provider Name	8	String	testo	None
+Operating System	Windows Event Logs	Task Category	9	Integer	intero	None
+Operating System	Windows Event Logs	Computer	10	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs	Event Data	11	String	testo	None
+Operating System	Windows Event Logs	_recordNumber	12	Float	reale	None
+Operating System	Windows Event Logs - Networking Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - Networking Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - Networking Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - Networking Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Subject User SID	4	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - Networking Events	Subject Username	5	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - Networking Events	Subject Domain Name	6	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Subject ID	7	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Network Share	8	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Local File Path	9	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Network Name (SSID)	10	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Networking Events	Adapter Name	11	String	testo	None
+Operating System	Windows Event Logs - Networking Events	Local MAC Address	12	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Networking Events	Unique Device Identifier	13	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Networking Events	Event Data	14	String	testo	None
+Operating System	Windows Event Logs - Script Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - Script Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - Script Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - Script Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - Script Events	User Name	4	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - Script Events	Computer Name	5	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Script Events	Process ID	6	String	testo	None
+Operating System	Windows Event Logs - Script Events	Command	7	String	testo	None
+Operating System	Windows Event Logs - Script Events	Event Data	8	String	testo	None
+Operating System	Windows Event Logs - Service Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - Service Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - Service Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - Service Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - Service Events	Service Name	4	String	testo	ProgramName
+Operating System	Windows Event Logs - Service Events	Service File Name	5	String	testo	FileName
+Operating System	Windows Event Logs - Service Events	Service Type	6	String	testo	None
+Operating System	Windows Event Logs - Service Events	Service Start Type	7	String	testo	None
+Operating System	Windows Event Logs - Service Events	Service Account	8	String	testo	None
+Operating System	Windows Event Logs - Service Events	Event Data	9	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - Storage Device Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - Storage Device Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - Storage Device Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Action	4	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Total Capacity (Bytes)	5	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Manufacturer	6	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Model	7	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Storage Device Events	Serial Number	8	String	testo	DeviceIdentifier
+Operating System	Windows Event Logs - Storage Device Events	Parent ID	9	String	testo	None
+Operating System	Windows Event Logs - Storage Device Events	Volume Serial Number	10	List	elenco	DeviceIdentifier
+Operating System	Windows Event Logs - Storage Device Events	Event Data	11	String	testo	None
+Operating System	Windows Event Logs - System Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - System Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - System Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - System Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - System Events	Subject User SID	4	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - System Events	Subject Username	5	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - System Events	Subject Domain Name	6	String	testo	None
+Operating System	Windows Event Logs - System Events	Subject ID	7	String	testo	None
+Operating System	Windows Event Logs - System Events	Process Name	8	String	testo	None
+Operating System	Windows Event Logs - System Events	Process ID	9	String	testo	None
+Operating System	Windows Event Logs - System Events	Object ID	10	String	testo	None
+Operating System	Windows Event Logs - System Events	Object	11	String	testo	None
+Operating System	Windows Event Logs - System Events	Event Data	12	String	testo	None
+Operating System	Windows Event Logs - User Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - User Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - User Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - User Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - User Events	Logon Type	4	String	testo	None
+Operating System	Windows Event Logs - User Events	Subject Username	5	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - User Events	Subject Domain Name	6	String	testo	None
+Operating System	Windows Event Logs - User Events	Subject User SID	7	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - User Events	Target Username	8	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - User Events	Target Domain Name	9	String	testo	None
+Operating System	Windows Event Logs - User Events	Target User SID	10	String	testo	PersonIdentifier
+Operating System	Windows Event Logs - User Events	Event Data	11	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Event ID	0	Integer	intero	None
+Operating System	Windows Event Logs - User PNP Events	Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Operating System	Windows Event Logs - User PNP Events	Event Record ID	2	Integer	intero	None
+Operating System	Windows Event Logs - User PNP Events	Event Description Summary	3	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Service Name	4	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Driver Name	5	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Driver Version	6	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Driver Company	7	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Driver Type	8	String	testo	None
+Operating System	Windows Event Logs - User PNP Events	Event Data	9	String	testo	None
+Operating System	Windows Notification Center	Title	0	String	testo	Title
+Operating System	Windows Notification Center	Subtext	1	String	testo	Content
+Operating System	Windows Notification Center	Message	2	String	testo	Content
+Operating System	Windows Notification Center	Received Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Operating System	Windows Notification Center	Expiration Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Operating System	Windows Timeline Activity	Application Name	0	String	testo	None
+Operating System	Windows Timeline Activity	Display Name	1	String	testo	ProgramName
+Operating System	Windows Timeline Activity	Content	2	String	testo	Url
+Operating System	Windows Timeline Activity	Activity Type	3	String	testo	None
+Operating System	Windows Timeline Activity	Focus (Seconds)	4	Integer	intero	Duration
+Operating System	Windows Timeline Activity	Start Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Operating System	Windows Timeline Activity	End Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	DateTime
+Operating System	Windows Timeline Activity	Activity ID	7	String	testo	None
+Operating System	Windows Timeline Activity	Platform	8	String	testo	None
+Operating System	Windows Timeline Activity	Created Date/Time - UTC (yyyy-mm-dd)	9	DateTime	data	CreationDateTime
+Operating System	Windows Timeline Activity	Created In Cloud Date/Time - UTC (yyyy-mm-dd)	10	DateTime	data	CreationDateTime
+Operating System	Windows Timeline Activity	Last Modified Date/Time - UTC (yyyy-mm-dd)	11	DateTime	data	LastModifiedDateTime
+Operating System	Windows Timeline Activity	Last Modified On Client Date/Time - UTC (yyyy-mm-dd)	12	DateTime	data	LastModifiedDateTime
+Operating System	Windows Timeline Activity	Local Only	13	String	testo	None
+Refined Results	Classifieds URLs	Site Name	0	String	testo	None
+Refined Results	Classifieds URLs	URL	1	String	testo	Url
+Refined Results	Classifieds URLs	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Classifieds URLs	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Classifieds URLs	Artifact	4	String	testo	None
+Refined Results	Classifieds URLs	Artifact ID	5	String	testo	Content
+Refined Results	Cloud Services URLs	Site Name	0	String	testo	None
+Refined Results	Cloud Services URLs	URL	1	String	testo	Url
+Refined Results	Cloud Services URLs	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Cloud Services URLs	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Cloud Services URLs	Artifact	4	String	testo	None
+Refined Results	Cloud Services URLs	Artifact ID	5	String	testo	Content
+Refined Results	Facebook URLs	URL	0	String	testo	Url
+Refined Results	Facebook URLs	Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	DateTime
+Refined Results	Facebook URLs	Potential Activity	2	String	testo	None
+Refined Results	Facebook URLs	Artifact	3	String	testo	None
+Refined Results	Facebook URLs	Artifact ID	4	String	testo	Content
+Refined Results	Google Searches	Search Term	0	String	testo	SearchTerm
+Refined Results	Google Searches	URL	1	String	testo	Url
+Refined Results	Google Searches	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Google Searches	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Google Searches	Original Search Query	4	String	testo	SearchTerm
+Refined Results	Google Searches	Search Session Start Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Refined Results	Google Searches	Previous Page Load Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	DateTime
+Refined Results	Google Searches	Page Load Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Refined Results	Google Searches	Web Page Title	8	String	testo	Title
+Refined Results	Google Searches	Previous Queries	9	String	testo	SearchTerm
+Refined Results	Google Searches	Artifact	10	String	testo	None
+Refined Results	Google Searches	Artifact ID	11	String	testo	Content
+Refined Results	Identifiers - Device	Identifier	0	String	testo	DeviceIdentifier
+Refined Results	Identifiers - Device	Column Name	1	String	testo	None
+Refined Results	Identifiers - Device	Artifact	2	String	testo	None
+Refined Results	Identifiers - Device	Artifact ID	3	String	testo	Content
+Refined Results	Identifiers - People	Identifier	0	String	testo	PersonIdentifier
+Refined Results	Identifiers - People	Column Name	1	String	testo	None
+Refined Results	Identifiers - People	Artifact	2	String	testo	None
+Refined Results	Identifiers - People	Artifact ID	3	String	testo	Content
+Refined Results	Locally Accessed Files and Folders	Path	0	String	testo	FilePath
+Refined Results	Locally Accessed Files and Folders	Path Type	1	String	testo	None
+Refined Results	Locally Accessed Files and Folders	Accessed Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Locally Accessed Files and Folders	Accessed Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Locally Accessed Files and Folders	User	4	String	testo	PersonIdentifier
+Refined Results	Locally Accessed Files and Folders	Access Count	5	Integer	intero	None
+Refined Results	Locally Accessed Files and Folders	Artifact	6	String	testo	None
+Refined Results	Locally Accessed Files and Folders	Artifact ID	7	String	testo	None
+Refined Results	Parsed Search Queries	Search Term	0	String	testo	SearchTerm
+Refined Results	Parsed Search Queries	URL	1	String	testo	Url
+Refined Results	Parsed Search Queries	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Parsed Search Queries	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Parsed Search Queries	Search Engine	4	String	testo	ProgramName
+Refined Results	Parsed Search Queries	Original Search Query	5	String	testo	SearchTerm
+Refined Results	Parsed Search Queries	Web Page Title	6	String	testo	Title
+Refined Results	Parsed Search Queries	Artifact	7	String	testo	None
+Refined Results	Parsed Search Queries	Artifact ID	8	String	testo	Content
+Refined Results	Passwords and Tokens	User Name	0	String	testo	PersonIdentifier
+Refined Results	Passwords and Tokens	Password/Token	1	String	testo	Password
+Refined Results	Passwords and Tokens	Service	2	String	testo	None
+Refined Results	Passwords and Tokens	Artifact	3	String	testo	None
+Refined Results	Passwords and Tokens	Artifact ID	4	String	testo	Content
+Refined Results	Potential Crypto Wallets	Wallet ID	0	String	testo	None
+Refined Results	Potential Crypto Wallets	Crypto	1	String	testo	None
+Refined Results	Potential Crypto Wallets	Column Name	2	String	testo	None
+Refined Results	Potential Crypto Wallets	Artifact	3	String	testo	None
+Refined Results	Potential Crypto Wallets	Artifact ID	4	String	testo	Content
+Refined Results	Rebuilt Desktops - Windows	User Account	0	String	testo	PersonIdentifier
+Refined Results	Rebuilt Desktops - Windows	Wallpaper Path(s)	1	List	elenco	None
+Refined Results	Rebuilt Desktops - Windows	Background Type	2	String	testo	None
+Refined Results	Rebuilt Desktops - Windows	Display Configuration	3	String	testo	None
+Refined Results	Rebuilt Desktops - Windows	Monitor Identifier	4	String	testo	None
+Refined Results	Rebuilt Desktops - Windows	Hidden Items	5	String	testo	None
+Refined Results	Rebuilt Desktops - Windows	Preview	6	Attachment	(allegato)	Image
+Refined Results	Rebuilt Desktops - Windows	_thumbnail	7	Attachment	(allegato)	Image
+Refined Results	Rebuilt Desktops - Windows	_attachmentData	8	Attachment	(allegato)	Image
+Refined Results	Rebuilt Webpages	Page Title	0	String	testo	Title
+Refined Results	Rebuilt Webpages	URL	1	String	testo	Url
+Refined Results	Rebuilt Webpages	Created Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Refined Results	Rebuilt Webpages	_Rebuilt	3	String	testo	WebpageContent
+Refined Results	Rebuilt Webpages	_Report	4	String	testo	None
+Refined Results	Rebuilt Webpages	Domain	5	String	testo	Url
+Refined Results	Rebuilt Webpages	Cache Table	6	String	testo	None
+Refined Results	Rebuilt Webpages	Cache RowID	7	String	testo	None
+Refined Results	Social Media URLs	Site Name	0	String	testo	None
+Refined Results	Social Media URLs	URL	1	String	testo	Url
+Refined Results	Social Media URLs	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Social Media URLs	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Social Media URLs	Artifact	4	String	testo	None
+Refined Results	Social Media URLs	Artifact ID	5	String	testo	Content
+Refined Results	Tax Site URLs	Site Name	0	String	testo	None
+Refined Results	Tax Site URLs	URL	1	String	testo	Url
+Refined Results	Tax Site URLs	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Tax Site URLs	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTimeLocal
+Refined Results	Tax Site URLs	Artifact	4	String	testo	None
+Refined Results	Tax Site URLs	Artifact ID	5	String	testo	Content
+Refined Results	User Accounts	Service Name	0	String	testo	PackageName
+Refined Results	User Accounts	User ID	1	String	testo	PersonIdentifier
+Refined Results	User Accounts	User Name	2	String	testo	PersonIdentifier
+Refined Results	User Accounts	Email Address(es)	3	List	elenco	PersonIdentifierList
+Refined Results	User Accounts	Phone Number(s)	4	List	elenco	PersonIdentifierList
+Refined Results	User Accounts	Created Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	CreationDateTime
+Refined Results	User Accounts	Profile Image URL	6	String	testo	Url
+Refined Results	User Accounts	Profile Image	7	Attachment	(allegato)	Image
+Refined Results	User Accounts	Artifact	8	String	testo	None
+Refined Results	User Accounts	Artifact ID	9	String	testo	Content
+Refined Results	Web Chat URLs	Site Name	0	String	testo	None
+Refined Results	Web Chat URLs	URL	1	String	testo	Url
+Refined Results	Web Chat URLs	Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Refined Results	Web Chat URLs	Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	DateTime
+Refined Results	Web Chat URLs	Artifact	4	String	testo	None
+Refined Results	Web Chat URLs	Artifact ID	5	String	testo	Content
+Web Related	Chrome Affiliations	Name	0	String	testo	None
+Web Related	Chrome Affiliations	URL	1	String	testo	None
+Web Related	Chrome Affiliations	Domain	2	String	testo	None
+Web Related	Chrome Affiliations	Updated Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Chrome Autofill	Name	0	String	testo	None
+Web Related	Chrome Autofill	Date Created Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Web Related	Chrome Autofill	Last Used Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	DateTime
+Web Related	Chrome Autofill	Value	3	String	testo	None
+Web Related	Chrome Autofill	Count	4	Integer	intero	None
+Web Related	Chrome Autofill Profiles	Name	0	String	testo	PersonIdentifier
+Web Related	Chrome Autofill Profiles	Email	1	String	testo	PersonIdentifier
+Web Related	Chrome Autofill Profiles	Number	2	String	testo	PersonIdentifier
+Web Related	Chrome Autofill Profiles	Modified Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Autofill Profiles	Company	4	String	testo	PersonDescriptor
+Web Related	Chrome Autofill Profiles	Address	5	String	testo	Location
+Web Related	Chrome Autofill Profiles	Address Line 2	6	String	testo	Location
+Web Related	Chrome Autofill Profiles	City	7	String	testo	Location
+Web Related	Chrome Autofill Profiles	State	8	String	testo	Location
+Web Related	Chrome Autofill Profiles	ZIP/Postal Code	9	String	testo	Location
+Web Related	Chrome Autofill Profiles	Country	10	String	testo	Location
+Web Related	Chrome Cache Records	URL	0	String	testo	Url
+Web Related	Chrome Cache Records	_thumbnail	0	Attachment	(allegato)	Image
+Web Related	Chrome Cache Records	Website	1	String	testo	None
+Web Related	Chrome Cache Records	Partition Origin	2	String	testo	None
+Web Related	Chrome Cache Records	Profile Name	3	String	testo	None
+Web Related	Chrome Cache Records	First Visited Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Web Related	Chrome Cache Records	Last Visited Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastAccessDateTime
+Web Related	Chrome Cache Records	Modified Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Cache Records	Last Sync Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Web Related	Chrome Cache Records	State	8	String	testo	None
+Web Related	Chrome Cache Records	File Type	9	String	testo	None
+Web Related	Chrome Cache Records	Content Size (Bytes)	10	Integer	intero	FileSize
+Web Related	Chrome Cache Records	Picture	11	Attachment	(allegato)	Image
+Web Related	Chrome Cache Records	_Video	12	Attachment	(allegato)	Video
+Web Related	Chrome Cache Records	Content	13	Attachment	(allegato)	WebpageContent
+Web Related	Chrome Cache Records	File Name	14	String	testo	FileName
+Web Related	Chrome Cache Records	MD5 Hash	15	String	testo	DataIdentifier
+Web Related	Chrome Cache Records	SHA1 Hash	16	String	testo	DataIdentifier
+Web Related	Chrome Cache Records	PhotoDNA Hash	17	String	testo	PhotoDnaHash
+Web Related	Chrome Cookies	Host	0	String	testo	CookieHost
+Web Related	Chrome Cookies	Name	1	String	testo	CookieName
+Web Related	Chrome Cookies	Value	2	String	testo	CookieValue
+Web Related	Chrome Cookies	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Web Related	Chrome Cookies	Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Web Related	Chrome Cookies	Expiration Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	DateTime
+Web Related	Chrome Cookies	Path	6	String	testo	None
+Web Related	Chrome Current Session	URL	0	String	testo	Url
+Web Related	Chrome Current Session	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Chrome Current Session	Title	2	String	testo	Title
+Web Related	Chrome Current Session	Visit Count	3	Integer	intero	AccessCount
+Web Related	Chrome Current Session	Redirect URL	4	String	testo	Url
+Web Related	Chrome Current Tabs	URL	0	String	testo	Url
+Web Related	Chrome Current Tabs	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Chrome Current Tabs	Title	2	String	testo	Title
+Web Related	Chrome Current Tabs	Visit Count	3	Integer	intero	AccessCount
+Web Related	Chrome Current Tabs	Redirect URL	4	String	testo	Url
+Web Related	Chrome Downloads	Download Source	0	String	testo	Url
+Web Related	Chrome Downloads	Redirect URL	1	String	testo	Url
+Web Related	Chrome Downloads	File Name	2	String	testo	FilePath
+Web Related	Chrome Downloads	Start Time Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Web Related	Chrome Downloads	End Time Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Web Related	Chrome Downloads	Saved To	5	String	testo	FilePath
+Web Related	Chrome Downloads	State	6	String	testo	None
+Web Related	Chrome Downloads	Opened	7	String	testo	None
+Web Related	Chrome Downloads	Bytes Downloaded	8	Integer	intero	FileSize
+Web Related	Chrome Downloads	File Size (Bytes)	9	Integer	intero	FileSize
+Web Related	Chrome Extensions	Application Name	0	String	testo	None
+Web Related	Chrome Extensions	Version	1	String	testo	None
+Web Related	Chrome Extensions	Description	2	String	testo	None
+Web Related	Chrome Extensions	Installed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Web Related	Chrome Extensions	Author	4	String	testo	PersonIdentifier
+Web Related	Chrome Extensions	Homepage	5	String	testo	Url
+Web Related	Chrome Extensions	State	6	String	testo	None
+Web Related	Chrome Extensions	Permissions	7	String	testo	None
+Web Related	Chrome Extensions	Active Permissions	8	String	testo	None
+Web Related	Chrome Extensions	Granted Permissions	9	String	testo	None
+Web Related	Chrome Extensions	Withholding Permissions	10	String	testo	None
+Web Related	Chrome Extensions	Installed by OEM	11	String	testo	None
+Web Related	Chrome Extensions	Installed by Default	12	String	testo	None
+Web Related	Chrome Extensions	From Bookmark	13	String	testo	None
+Web Related	Chrome Extensions	From Web Store	14	String	testo	None
+Web Related	Chrome FavIcons	Page URL	0	String	testo	Url
+Web Related	Chrome FavIcons	_thumbnail	0	Attachment	(allegato)	Image
+Web Related	Chrome FavIcons	Last Updated Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	IconLastUpdatedDateTime
+Web Related	Chrome FavIcons	Icon URL	2	String	testo	Url
+Web Related	Chrome FavIcons	Icon	3	Attachment	(allegato)	Image
+Web Related	Chrome GPU Cache Records	URL	0	String	testo	Url
+Web Related	Chrome GPU Cache Records	First Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Web Related	Chrome GPU Cache Records	Last Visited Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Chrome GPU Cache Records	Modified Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Web Related	Chrome GPU Cache Records	State	4	String	testo	None
+Web Related	Chrome GPU Cache Records	Content Size (Bytes)	5	Integer	intero	FileSize
+Web Related	Chrome GPU Cache Records	Content	6	Attachment	(allegato)	WebpageContent
+Web Related	Chrome GPU Cache Records	Picture	7	Attachment	(allegato)	Image
+Web Related	Chrome GPU Cache Records	_Video	8	Attachment	(allegato)	Video
+Web Related	Chrome IndexedDB Storage	Database Name	0	String	testo	None
+Web Related	Chrome IndexedDB Storage	Object Store Name	1	String	testo	None
+Web Related	Chrome IndexedDB Storage	Key	2	String	testo	None
+Web Related	Chrome IndexedDB Storage	Value	3	String	testo	None
+Web Related	Chrome IndexedDB Storage	Sequence Number	4	Integer	intero	None
+Web Related	Chrome IndexedDB Storage	Record Type	5	String	testo	None
+Web Related	Chrome IndexedDB Storage	Blob Path	6	String	testo	None
+Web Related	Chrome IndexedDB Storage	File Name	7	String	testo	None
+Web Related	Chrome IndexedDB Storage	MIME Type	8	String	testo	None
+Web Related	Chrome Keyword Search Terms	Keyword Search Term	0	String	testo	SearchTerm
+Web Related	Chrome Keyword Search Terms	URL	1	String	testo	Url
+Web Related	Chrome Keyword Search Terms	Last Visited Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Chrome Last Session	URL	0	String	testo	Url
+Web Related	Chrome Last Session	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Chrome Last Session	Title	2	String	testo	Title
+Web Related	Chrome Last Session	Visit Count	3	Integer	intero	AccessCount
+Web Related	Chrome Last Session	Redirect URL	4	String	testo	Url
+Web Related	Chrome Last Tabs	URL	0	String	testo	Url
+Web Related	Chrome Last Tabs	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Chrome Last Tabs	Title	2	String	testo	Title
+Web Related	Chrome Last Tabs	Visit Count	3	Integer	intero	AccessCount
+Web Related	Chrome Last Tabs	Redirect URL	4	String	testo	Url
+Web Related	Chrome Local Storage	Key	0	String	testo	None
+Web Related	Chrome Local Storage	Domain	1	String	testo	None
+Web Related	Chrome Local Storage	Batch Timestamp Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Web Related	Chrome Local Storage	Batch Access Timestamp Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Chrome Local Storage	State	4	String	testo	None
+Web Related	Chrome Local Storage	Sequence Number	5	Integer	intero	CreationDateTime
+Web Related	Chrome Local Storage	Value	6	String	testo	WebpageContent
+Web Related	Chrome Logins	User Name	0	String	testo	PersonIdentifier
+Web Related	Chrome Logins	Password	1	String	testo	Password
+Web Related	Chrome Logins	GUID	2	String	testo	None
+Web Related	Chrome Logins	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Chrome Logins	Last Login Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	LastAccessDateTime
+Web Related	Chrome Logins	Modified Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Logins	URL	6	String	testo	Url
+Web Related	Chrome Shortcuts	Search Term	0	String	testo	SearchTerm
+Web Related	Chrome Shortcuts	URL	1	String	testo	Url
+Web Related	Chrome Shortcuts	Original Search Query	2	String	testo	SearchTerm
+Web Related	Chrome Shortcuts	Last Access Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Web Related	Chrome Shortcuts	Web Page Title	4	String	testo	Title
+Web Related	Chrome Shortcuts	Times Used	5	Integer	intero	AccessCount
+Web Related	Chrome Shortcuts	Transition Type	6	String	testo	None
+Web Related	Chrome Shortcuts	Type	7	String	testo	None
+Web Related	Chrome Sync Data	Name	0	String	testo	Title
+Web Related	Chrome Sync Data	Local Last Modified Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Sync Data	Server Last Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Sync Data	Local Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Chrome Sync Data	Server Created Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Web Related	Chrome Sync Data	Type	5	String	testo	None
+Web Related	Chrome Sync Data	Parsed Content	6	String	testo	Content
+Web Related	Chrome Sync Data	Favicon Image	7	Attachment	(allegato)	Image
+Web Related	Chrome Top Sites	URL	0	String	testo	Url
+Web Related	Chrome Top Sites	Last Updated Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastModifiedDateTime
+Web Related	Chrome Top Sites	Title	2	String	testo	Title
+Web Related	Chrome Top Sites	Rank	3	Integer	intero	None
+Web Related	Chrome Top Sites	Thumbnail	4	Attachment	(allegato)	Image
+Web Related	Chrome Web History	URL	0	String	testo	Url
+Web Related	Chrome Web History	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Chrome Web History	Title	2	String	testo	Title
+Web Related	Chrome Web History	Visit Count	3	Integer	intero	AccessCount
+Web Related	Chrome Web History	Typed Count	4	Integer	intero	AccessCount
+Web Related	Chrome Web Visits	URL	0	String	testo	Url
+Web Related	Chrome Web Visits	Date Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	DateTime
+Web Related	Chrome Web Visits	Typed Count	2	Integer	intero	AccessCount
+Web Related	Chrome Web Visits	Transition Type	3	String	testo	None
+Web Related	Chrome Web Visits	Visit Source	4	String	testo	None
+Web Related	Chrome Web Visits	_rawtime	5	Integer	intero	None
+Web Related	Edge Cache Records	URL	0	String	testo	Url
+Web Related	Edge Cache Records	_thumbnail	0	Attachment	(allegato)	Image
+Web Related	Edge Cache Records	Website	1	String	testo	None
+Web Related	Edge Cache Records	Partition Origin	2	String	testo	None
+Web Related	Edge Cache Records	Profile Name	3	String	testo	None
+Web Related	Edge Cache Records	First Visited Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Web Related	Edge Cache Records	Last Visited Date/Time - UTC (yyyy-mm-dd)	5	DateTime	data	LastAccessDateTime
+Web Related	Edge Cache Records	Modified Date/Time - UTC (yyyy-mm-dd)	6	DateTime	data	LastModifiedDateTime
+Web Related	Edge Cache Records	Last Sync Date/Time - UTC (yyyy-mm-dd)	7	DateTime	data	DateTime
+Web Related	Edge Cache Records	State	8	String	testo	None
+Web Related	Edge Cache Records	File Type	9	String	testo	None
+Web Related	Edge Cache Records	Content Size (Bytes)	10	Integer	intero	FileSize
+Web Related	Edge Cache Records	Picture	11	Attachment	(allegato)	Image
+Web Related	Edge Cache Records	_Video	12	Attachment	(allegato)	Video
+Web Related	Edge Cache Records	Content	13	Attachment	(allegato)	WebpageContent
+Web Related	Edge Cache Records	File Name	14	String	testo	FileName
+Web Related	Edge Cache Records	MD5 Hash	15	String	testo	DataIdentifier
+Web Related	Edge Cache Records	SHA1 Hash	16	String	testo	DataIdentifier
+Web Related	Edge Cache Records	PhotoDNA Hash	17	String	testo	PhotoDnaHash
+Web Related	Edge Cookies	Host	0	String	testo	CookieHost
+Web Related	Edge Cookies	Name	1	String	testo	CookieName
+Web Related	Edge Cookies	Accessed Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Edge Cookies	Created Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Edge Cookies	Expiration Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Web Related	Edge Cookies	Path	5	String	testo	None
+Web Related	Edge Current Session	URL	0	String	testo	Url
+Web Related	Edge Current Session	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Edge Current Session	Title	2	String	testo	Title
+Web Related	Edge Current Session	Visit Count	3	Integer	intero	AccessCount
+Web Related	Edge Current Session	Redirect URL	4	String	testo	Url
+Web Related	Edge Current Tabs	URL	0	String	testo	Url
+Web Related	Edge Current Tabs	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Edge Current Tabs	Title	2	String	testo	Title
+Web Related	Edge Current Tabs	Visit Count	3	Integer	intero	AccessCount
+Web Related	Edge Current Tabs	Redirect URL	4	String	testo	Url
+Web Related	Edge Downloads	Download Source	0	String	testo	Url
+Web Related	Edge Downloads	Redirect URL	1	String	testo	Url
+Web Related	Edge Downloads	File Name	2	String	testo	Filepath
+Web Related	Edge Downloads	Start Time Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	DateTime
+Web Related	Edge Downloads	End Time Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	DateTime
+Web Related	Edge Downloads	Saved To	5	String	testo	Filepath
+Web Related	Edge Downloads	State	6	String	testo	None
+Web Related	Edge Downloads	Opened	7	String	testo	None
+Web Related	Edge Downloads	Bytes Downloaded	8	Integer	intero	FileSize
+Web Related	Edge Downloads	File Size (Bytes)	9	Integer	intero	FileSize
+Web Related	Edge FavIcons	Page URL	0	String	testo	Url
+Web Related	Edge FavIcons	_thumbnail	0	Attachment	(allegato)	Image
+Web Related	Edge FavIcons	Updated Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	IconLastUpdatedDateTime
+Web Related	Edge FavIcons	Icon URL	2	String	testo	Url
+Web Related	Edge FavIcons	Icon	3	Attachment	(allegato)	Image
+Web Related	Edge GPU Cache Records	URL	0	String	testo	Url
+Web Related	Edge GPU Cache Records	First Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	CreationDateTime
+Web Related	Edge GPU Cache Records	Last Visited Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Edge GPU Cache Records	Modified Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Web Related	Edge GPU Cache Records	State	4	String	testo	None
+Web Related	Edge GPU Cache Records	Content Size (Bytes)	5	Integer	intero	FileSize
+Web Related	Edge GPU Cache Records	Content	6	Attachment	(allegato)	WebpageContent
+Web Related	Edge GPU Cache Records	Picture	7	Attachment	(allegato)	Image
+Web Related	Edge GPU Cache Records	_Video	8	Attachment	(allegato)	Video
+Web Related	Edge Keyword Search Terms	Keyword Search Term	0	String	testo	SearchTerm
+Web Related	Edge Keyword Search Terms	URL	1	String	testo	Url
+Web Related	Edge Keyword Search Terms	Last Visited Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Edge Last Session	URL	0	String	testo	Url
+Web Related	Edge Last Session	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Edge Last Session	Title	2	String	testo	Title
+Web Related	Edge Last Session	Visit Count	3	Integer	intero	AccessCount
+Web Related	Edge Last Session	Redirect URL	4	String	testo	Url
+Web Related	Edge Last Tabs	URL	0	String	testo	Url
+Web Related	Edge Last Tabs	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Edge Last Tabs	Title	2	String	testo	Title
+Web Related	Edge Last Tabs	Visit Count	3	Integer	intero	AccessCount
+Web Related	Edge Last Tabs	Redirect URL	4	String	testo	Url
+Web Related	Edge Local Storage	Key	0	String	testo	None
+Web Related	Edge Local Storage	Domain	1	String	testo	None
+Web Related	Edge Local Storage	Batch Timestamp Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	CreationDateTime
+Web Related	Edge Local Storage	Batch Access Timestamp Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	CreationDateTime
+Web Related	Edge Local Storage	State	4	String	testo	None
+Web Related	Edge Local Storage	Sequence Number	5	Integer	intero	None
+Web Related	Edge Local Storage	Value	6	String	testo	WebpageContent
+Web Related	Edge Shortcuts	Search Term	0	String	testo	SearchTerm
+Web Related	Edge Shortcuts	URL	1	String	testo	Url
+Web Related	Edge Shortcuts	Original Search Query	2	String	testo	SearchTerm
+Web Related	Edge Shortcuts	Last Access Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Web Related	Edge Shortcuts	Web Page Title	4	String	testo	Title
+Web Related	Edge Shortcuts	Times Used	5	Integer	intero	AccessCount
+Web Related	Edge Shortcuts	Transition Type	6	String	testo	None
+Web Related	Edge Shortcuts	Type	7	String	testo	None
+Web Related	Edge Top Sites	URL	0	String	testo	Url
+Web Related	Edge Top Sites	Updated Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastModifiedDateTime
+Web Related	Edge Top Sites	Title	2	String	testo	Title
+Web Related	Edge Top Sites	Rank	3	Integer	intero	None
+Web Related	Edge Top Sites	Thumbnail	4	Attachment	(allegato)	Image
+Web Related	Edge Web History	URL	0	String	testo	Url
+Web Related	Edge Web History	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Edge Web History	Title	2	String	testo	Title
+Web Related	Edge Web History	Visit Count	3	Integer	intero	AccessCount
+Web Related	Edge Web History	Typed Count	4	Integer	intero	AccessCount
+Web Related	Edge Web Visits	URL	0	String	testo	Url
+Web Related	Edge Web Visits	Date Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	DateTime
+Web Related	Edge Web Visits	Typed Count	2	Integer	intero	AccessCount
+Web Related	Edge Web Visits	Transition Type	3	String	testo	None
+Web Related	Edge Web Visits	Visit Source	4	String	testo	None
+Web Related	Edge Web Visits	_rawtime	5	Integer	intero	None
+Web Related	Edge/Internet Explorer 10-11 Content	Entry ID	0	Integer	intero	None
+Web Related	Edge/Internet Explorer 10-11 Content	URL	1	String	testo	Url
+Web Related	Edge/Internet Explorer 10-11 Content	Last Visited Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastAccessDateTime
+Web Related	Edge/Internet Explorer 10-11 Content	Last Modified by Web Server Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastModifiedDateTime
+Web Related	Edge/Internet Explorer 10-11 Content	Creation Date/Time - UTC (yyyy-mm-dd)	4	DateTime	data	CreationDateTime
+Web Related	Edge/Internet Explorer 10-11 Content	Access Count	5	Integer	intero	AccessCount
+Web Related	Edge/Internet Explorer 10-11 Content	Filename	6	String	testo	Filepath
+Web Related	Edge/Internet Explorer 10-11 Content	File Size (Bytes)	7	Integer	intero	FileSize
+Web Related	Edge/Internet Explorer 10-11 Content	Image	8	Attachment	(allegato)	Image
+Web Related	Edge/Internet Explorer 10-11 Content	Content	9	Attachment	(allegato)	WebpageContent
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	Entry ID	0	Integer	intero	None
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	URL	1	String	testo	Url
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	User	2	String	testo	PersonIdentifier
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	Accessed Date/Time - Local Time (yyyy-mm-dd)	3	String	testo	LastAccessDateTimeLocal
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	Access Count	4	Integer	intero	AccessCount
+Web Related	Edge/Internet Explorer 10-11 Daily/Weekly History	Browser Source	5	String	testo	None
+Web Related	Edge/Internet Explorer 10-11 Main History	Entry ID	0	Integer	intero	None
+Web Related	Edge/Internet Explorer 10-11 Main History	URL	1	String	testo	Url
+Web Related	Edge/Internet Explorer 10-11 Main History	User	2	String	testo	PersonIdentifier
+Web Related	Edge/Internet Explorer 10-11 Main History	Accessed Date/Time - UTC (yyyy-mm-dd)	3	DateTime	data	LastAccessDateTime
+Web Related	Edge/Internet Explorer 10-11 Main History	Page Title	4	String	testo	Title
+Web Related	Edge/Internet Explorer 10-11 Main History	Access Count	5	Integer	intero	AccessCount
+Web Related	Edge/Internet Explorer 10-11 Main History	Browser Source	6	String	testo	None
+Web Related	Internet Explorer Favorites	Favorite Name	0	String	testo	None
+Web Related	Internet Explorer Favorites	URL	1	String	testo	Url
+Web Related	Internet Explorer Favorites	Modified Date/Time - UTC (yyyy-mm-dd)	2	DateTime	data	LastModifiedDateTime
+Web Related	Internet Explorer Favorites	User	3	String	testo	PersonIdentifier
+Web Related	Internet Explorer Favorites	Favorites Root Location	4	String	testo	None
+Web Related	Internet Explorer Favorites	Folder Structure	5	String	testo	None
+Web Related	Internet Explorer Favorites	Icon URL	6	String	testo	DownloadableImageUrl
+Web Related	Internet Explorer Favorites	Downloaded Icon	7	Attachment	(allegato)	Image
+Web Related	Internet Explorer Favorites	_isDownloadedIcon	8	Integer	intero	DownloadedDataFlag
+Web Related	Internet Explorer Typed URLs	URL	0	String	testo	Url
+Web Related	Internet Explorer Typed URLs	Last Entered Date/Time - UTC(yyyy-mm-dd)	1	DateTime	data	DateTime
+Web Related	Potential Browser Activity	URL	0	String	testo	Url
+Web Related	Potential Browser Activity	User Agent	1	String	testo	None
+Web Related	Safari History	URL	0	String	testo	Url
+Web Related	Safari History	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	Safari History	Redirect URL	2	String	testo	Url
+Web Related	Safari History	Title	3	String	testo	Title
+Web Related	Safari History	Visit Count	4	Integer	intero	AccessCount
+Web Related	Safari History	Visit Source	5	String	testo	None
+Web Related	WebKit Browser Web History (Carved)	URL	0	String	testo	Url
+Web Related	WebKit Browser Web History (Carved)	Last Visited Date/Time - UTC (yyyy-mm-dd)	1	DateTime	data	LastAccessDateTime
+Web Related	WebKit Browser Web History (Carved)	Title	2	String	testo	Title
+Web Related	WebKit Browser Web History (Carved)	Visit Count	3	Integer	intero	AccessCount
+Web Related	WebKit Browser Web History (Carved)	Typed Count	4	Integer	intero	AccessCount

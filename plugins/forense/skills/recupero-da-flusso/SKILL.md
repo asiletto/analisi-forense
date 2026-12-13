@@ -1,0 +1,95 @@
+---
+name: recupero-da-flusso
+description: Dice come il plugin recupera per firma (carving) i file da spazio non allocato, pagefile/swapfile/hiberfil e slack di un disco Windows, replicando i risultati hit_type=1 dello strumento di riferimento. Spiega quali formati riconosce (immagini JPEG/PNG/GIF/BMP/WEBP, video MP4/AVI, audio WAV, archivi ZIP/7z, documenti PDF/RTF, Photoshop PSD), da quali sorgenti grezze legge, come si interroga il risultato e perché i byte recuperati non vengono mai scritti su disco. Usala quando devi rispondere a una domanda d'indagine su file cancellati o residui di memoria di un caso già elaborato, capire un hit di carving o un campo, lanciare il recupero su un caso, o estendere le firme riconosciute. Per elaborare un disco intero usa /forense:elabora-disco-windows.
+compatibility: Richiede uv e The Sleuth Kit (blkls, icat). Nessuna dipendenza Python (solo libreria standard). macOS o Linux. Legge sempre dall'immagine in flusso: non copia su disco alcun byte recuperato.
+---
+
+# Recupero per firma (carving) da flussi grezzi
+
+Un parser, `recupero-da-flusso`, cerca gli header (e dove possibile i footer) dei formati di file dentro i
+**flussi di byte grezzi** di un disco Windows e, per ogni file trovato, scrive un *hit* nel database
+`CASO/caso.db` con tipo, offset, lunghezza, hash e — per le immagini — le dimensioni. È la replica del
+**carving dello strumento di riferimento** (gli hit con `hit_type = 1`) limitata alle sorgenti di byte grezzi. I nomi dei
+tipi e dei gruppi sono quelli dello strumento di riferimento (`tipi-riferimento.tsv`).
+
+## Regola di sicurezza (non negoziabile)
+
+- **I byte recuperati non vengono mai scritti su disco**, nemmeno temporanei. Eseguibili, archivi, documenti,
+  media e pagine web sono potenzialmente ostili (un antivirus li bloccherebbe) e il carving ne trova a migliaia.
+  Il parser legge i flussi **in memoria**, calcola MD5/SHA-1/SHA-256 mentre i byte passano e salva solo
+  metadati (tipo, offset, lunghezza, hash, dimensioni). Se serve il contenuto, lo si rilegge dall'evidenza
+  all'offset indicato. È la stessa regola degli altri parser in flusso (CONTRATTO-PARSER.md § 3 e § 11).
+- Immagine sempre in sola lettura (The Sleuth Kit). Nessuna rete, nessuna installazione.
+
+## Sorgenti di carving
+
+| Sorgente | Come si legge | Nota |
+|---|---|---|
+| Spazio **non allocato** del volume | `blkls` (cluster liberi concatenati) | un file cancellato i cui cluster sono ancora liberi e contigui si ricompone; se è frammentato, no |
+| **pagefile.sys**, **swapfile.sys** | `icat` sul file di memoria | residui di pagine di memoria |
+| **hiberfil.sys** | `icat` | immagine della memoria in ibernazione (spesso compressa: si recupera solo ciò che non lo è) |
+| **slack** dei file | `blkls -s` | la coda non usata dell'ultimo cluster di ogni file |
+
+L'offset salvato è **dentro la sorgente** (es. offset nel pagefile, o nel flusso del non allocato): come nello strumento di riferimento (`File Offset N`). Per il non allocato NON è l'offset fisico sul disco (i cluster allocati sono saltati).
+
+## Formati riconosciuti
+
+| Tipo lo strumento di riferimento (gruppo) | Formati | Come se ne trova la fine |
+|---|---|---|
+| **Pictures** (Media) | JPEG, PNG, GIF, BMP, WEBP | footer (EOI, IEND, trailer) o dimensione nell'header; larghezza/altezza dall'header |
+| **Videos** (Media) | MP4/MOV, AVI | somma dei box ISO-BMFF; dimensione RIFF |
+| **Carved Audio** (Media) | WAV | dimensione RIFF |
+| **Photoshop Files** (Media) | PSD (8BPS) | sezioni dell'header (solo dati non compressi) |
+| **Carved Archives (content not searched)** (Custom Artifacts) | ZIP, 7z | End Of Central Directory (ZIP); NextHeader (7z) |
+| **PDF Documents** (Documents) | PDF | ultimo `%%EOF` prima del PDF successivo |
+| **RTF Documents** (Documents) | RTF | parentesi graffe bilanciate |
+
+Solo i formati con una fine **affidabile** sono carvati. Non sono carvati (fine non determinabile senza
+euristiche arbitrarie, dichiarato come limite): TIFF, RAR, gzip/bzip2/xz, MP3/OGG/AMR. Il carving dello strumento di riferimento
+che avviene **dentro file allocati** (immagini incorporate in risorse, pacchetti, `.pak`) non è coperto da
+questo parser (lavora solo sui flussi grezzi): è una differenza spiegata, non un errore.
+
+## Campi di un hit di carving
+
+`File Name`/`Filename` (sintetico: `<sorgente>_<offset>.<est>`), `File Extension`, `Size (Bytes)`/`File Size (Bytes)`,
+`MD5 Hash`, `SHA1 Hash`, `SHA-256 Hash` (campo nostro), e per le immagini `Original Width`/`Original Height`.
+Il carving non ricava date del file system: i campi data restano vuoti (come nello strumento di riferimento per questi hit). Il
+`meccanismo` dell'hit è `carving` (gli altri parser usano `parsing`), così il confronto con lo strumento di riferimento separa i due.
+
+## Interrogazione
+
+`S` = `${CLAUDE_PLUGIN_ROOT}/skills/elabora-disco-windows/scripts`.
+
+| Domanda | Interrogazione |
+|---|---|
+| Quali file recuperati per carving? | `uv run S/cerca.py --caso CASO sql "SELECT artefatto, count(*) FROM v_hit WHERE meccanismo='carving' GROUP BY artefatto"` |
+| Le immagini recuperate (hash, dimensioni, offset) | `uv run S/cerca.py --caso CASO sql "SELECT campi, sorgente FROM v_hit WHERE artefatto='Pictures' AND meccanismo='carving' LIMIT 100"` |
+| Un file recuperato coincide con uno vivo? | confronta l'`impronta` (SHA-1 dei campi contenuto) nella vista `v_duplicati` |
+
+## Lanciare il parser
+
+```
+uv run ${CLAUDE_SKILL_DIR}/scripts/recupero_flusso.py --caso CASO [--partizione P3] [--minuti 9 --riprendi] [--conta]
+       [--senza-non-allocato] [--senza-pagefile] [--senza-hiberfil] [--senza-slack]
+```
+
+Lavora a passate: lanciarlo con `--minuti` e `--riprendi` finché il riepilogo dice `completo = true`
+(la ripresa riparte dal punto raggiunto in ogni sorgente). Di norma lo lancia `/forense:elabora-disco-windows`,
+con l'ambito scelto da `--ambito-flusso`. Non gira sulle copie shadow.
+
+## Trappole e limiti
+
+- **Frammentazione.** Il carving ricompone un file solo se i suoi byte sono **contigui** nel flusso. Un file
+  cancellato con cluster sparsi o riusati si recupera parziale o non si recupera: è un limite del metodo.
+- **Confini diversi dallo strumento di riferimento.** Strumenti di carving diversi scelgono la fine del file in modo leggermente
+  diverso (EXIF, padding, validazione): lo stesso file può dare un hash diverso. Si confronta per conteggio e,
+  dove gli hash coincidono, per hash. Vedi `references/carving.md` e l'esito del collaudo.
+- **hiberfil.sys** è in gran parte compresso (Xpress): da lì si recupera poco (solo header non compressi).
+- **Dentro i file allocati** lo strumento di riferimento carva molto (miniature, risorse): questo parser non lo fa (solo flussi grezzi).
+
+## Estendere le firme
+
+Ogni formato è una `Firma` in `scripts/recupero_flusso.py` con una `valida` rapida (scarta i falsi positivi
+sui soli primi byte) e una `analizza` che calcola la lunghezza. Aggiungere un formato = aggiungere la `Firma`,
+una `valida`, una `analizza` e un caso nella prova `prove/prova_recupero_flusso.py` (file sintetico in codice,
+nessun dato reale). Regole e API: `lib/CONTRATTO-PARSER.md`. Nomi dei tipi da `tipi-riferimento.tsv`.

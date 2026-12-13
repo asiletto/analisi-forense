@@ -1,0 +1,14 @@
+{
+  "name": "skill-forensi",
+  "description": "Skill per Claude Code per l'analisi forense digitale con strumenti liberi: elaborazione di dischi Windows e Linux in un database del caso, parser degli artefatti, timeline, collaudo.",
+  "owner": {
+    "name": "Alessandro Siletto"
+  },
+  "plugins": [
+    {
+      "name": "forense",
+      "source": "./plugins/forense",
+      "description": "Elabora l'immagine di un disco Windows o Linux con The Sleuth Kit e script Python: database SQLite del caso, parser degli artefatti, timeline unificata, ricerca, collaudo contro uno strumento di riferimento."
+    }
+  ]
+}

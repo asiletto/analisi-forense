@@ -1,0 +1,119 @@
+# Scheda: artefatti dei browser Chromium (Chrome ed Edge)
+
+Campi, differenze dallo strumento di riferimento e trappole dei quattro parser. Chrome ed Edge condividono il formato
+Chromium: i parser riconoscono il browser dal percorso (`/Google/Chrome/` vs `/Microsoft/Edge/`) e usano lo
+stesso codice con prefisso `Chrome`/`Edge` nei nomi dei tipi. Date in UTC dai timestamp WebKit (microsecondi
+dal 1601, `tempo.da_webkit`) o Unix dove indicato.
+
+## Dove stanno i file
+
+```
+Users/<utente>/AppData/Local/Google/Chrome/User Data/<profilo>/     profilo: Default, Profile 1, ...
+Users/<utente>/AppData/Local/Microsoft/Edge/User Data/<profilo>/
+  History, Web Data, Favicons, Top Sites, Shortcuts, Network Action Predictor   SQLite  -> sqlite-browser
+  Network/Cookies (o Cookies)                                                   SQLite  -> sqlite-browser
+  Login Data, Login Data For Account                                            SQLite  -> credenziali-browser
+  Cache/Cache_Data/{index,data_0..3,f_*}  Code Cache/  GPUCache/  ...  blockfile -> flusso-browser
+  Local Storage/leveldb/, Session Storage/, IndexedDB/, Sync Data/   LevelDB    -> flusso-browser
+  Sessions/{Session_*,Tabs_*}                                        SNSS       -> flusso-browser
+User Data/Local State                                               JSON (in flusso): chiave AES cifrata DPAPI
+```
+
+## sqlite-browser
+
+Legge i database SQLite dei profili (estratti in `estratti/`; i `-wal` vengono uniti in una copia temporanea
+del caso, con avviso). Tipi (prefisso Chrome/Edge): **Web History** (da `History.urls`), **Web Visits**
+(`History.visits`: tipo di transizione, durata, `from_visit` per la catena di reindirizzamenti), **Downloads**
+(`downloads`: URL, percorso, stato, dimensione, ricevuti/attesi, opened), **Keyword Search Terms**
+(`keyword_search_terms`), **Cookies** (`cookies`: host, nome, scadenza, flag secure/httponly, `Value` solo se in
+chiaro), **Autofill** e **Autofill Profiles** (`Web Data`), **FavIcons** (`Favicons`), **Top Sites**, **Shortcuts**,
+**Network Action Predictor** (tipo `Nostri`).
+
+Trappole e differenze dallo strumento di riferimento:
+- **Web Visits +1/+2.** Riportiamo ogni riga di `visits`. Lo strumento di riferimento collassa i reindirizzamenti che atterrano sullo
+  stesso URL e istante del genitore (self-redirect): su questo caso Chrome +1 (visita 147, SERVER_REDIRECT da 146
+  con lo stesso `visit_time`), Edge +2. Differenza voluta: la riga grezza è forense, non la correggiamo.
+- **Cookie cifrati.** Il valore moderno è cifrato (prefisso v10/v20): `Value` vuoto, `Cifratura` dà il prefisso.
+  Per questo nello strumento di riferimento alcuni cookie hanno `Value` e noi no (non decifriamo in fase di metadati). Conteggio uguale.
+- **State/Opened dei download** mappati ai testi dello strumento di riferimento ("Download Complete", "Yes"/"No", ...).
+- Tipo di transizione mappato con i nomi Chromium (LINK, TYPED, RELOAD, ...) in `transizione_testo`.
+
+## credenziali-browser
+
+Legge `Login Data` e `Login Data For Account` (SQLite estratti). Per decifrare serve la **catena DPAPI**:
+`Local State` (JSON, letto in flusso) contiene `os_crypt.encrypted_key` = chiave AES protetta dalla DPAPI
+dell'utente; la master key utente sta in `Users/<u>/AppData/Roaming/Microsoft/Protect/<SID>/<guid>` (letta in
+flusso); per sbloccarla serve il segreto dell'utente (password di logon, oppure hash NT ricavato da SAM+SYSTEM).
+
+Decifratura implementata in puro Python (dipendenze `pycryptodome`, `regipy`):
+- **Master key DPAPI**: SHA1(password UTF-16) -> HMAC-SHA1 con SID -> PBKDF2-SHA512 -> AES-CBC, con verifica HMAC.
+- **Blob DPAPI**: chiave di sessione = HMAC-SHA512(masterkey, salt) -> AES-CBC.
+- **Password v10/v11**: `v10`/`v11` + nonce(12) + ciphertext + tag(16), AES-256-GCM con la chiave AES.
+- **Hash NT da SAM**: bootkey dai nomi di classe di `SYSTEM\...\Lsa\{JD,Skew1,GBG,Data}`; hashed bootkey (RC4 o
+  AES); dal valore `V` dell'utente (offset dell'hash NT a 0xA8/0xAC) AES-CBC + DES con le chiavi derivate dal RID.
+
+Tipi: **Chrome/Edge Logins** (URL, utente, `Cifratura`=prefisso, `Stato decifratura`, date; `Password` solo se
+decifrata), **Passwords and Tokens** (hit derivato per ogni credenziale decifrata). Gli hit con password in chiaro
+hanno l'etichetta `sensibile`.
+
+Trappole e differenze:
+- **v20/App-Bound non decifrabile offline.** Chrome/Edge recenti proteggono la chiave con il servizio App-Bound
+  (DPAPI di SISTEMA + legame al profilo): non si decifra offline nemmeno con l'hash NT. Dichiarata in `Stato
+  decifratura`, non salvata. Su questo caso: 3 password Chrome, tutte v20 in `Login Data For Account`, 0 decifrate
+  (coincide con lo strumento di riferimento, che mostra le 3 credenziali senza password). L'hash NT dell'utente viene comunque ricavato
+  dal SAM (16 byte) e dichiarato in un avviso: utile per v10/v11, inutile contro App-Bound.
+- **Segreti nel repository: mai.** Le password reali stanno solo in `caso.db` sotto `sviluppo-skill/`. Le prove
+  usano credenziali sintetiche generate in codice.
+- Opzioni: `--password`, `--hash-nt HEX`, `--sid`, `--rid` (default 1000).
+
+## flusso-browser (in flusso dall'immagine)
+
+Formati che contengono contenuti di pagine: letti con icat in memoria, **mai** su disco. Nel database solo
+metadati, URL, intestazioni, dimensioni e **hash del corpo**. Gira solo sul volume vivo (non sulle copie shadow).
+
+**Cache (blockfile)** -> Chrome/Edge **Cache Records**. Formato Chromium con `index`, `data_0..3`, `f_*`. Si legge
+`data_1` (voci `EntryStore` da 256 byte: URL come chiave, data di inserimento, indirizzi dei flussi), lo stream 0
+(intestazioni HTTP, pickle di `HttpResponseInfo`) e lo stream 1 (corpo, solo per l'hash). Campi: URL, File Type
+(content-type), Content Size, Created, Last Modified (header), State, Server, Content Encoding, HTTP Status,
+MD5/SHA1/SHA-256 del corpo, File Name.
+
+**Local Storage / Session Storage (LevelDB)** -> Chrome/Edge **Local Storage** (lo strumento di riferimento) e **Session Storage**
+(`Nostri`). Chiave `_<origin>\x00[<0x01>]<key>`, valore con prefisso 0x00=UTF-16LE / 0x01=Latin-1. Campi: Key,
+Domain, Value, Sequence Number, State (vivo/cancellato). Si saltano `VERSION` e le righe `META:`.
+
+**IndexedDB (LevelDB)** -> Chrome/Edge **IndexedDB** (`Nostri`). I valori sono oggetti serializzati V8: non si
+deserializzano, si riportano le stringhe leggibili (campo `Stringhe`) per record. Granularità diversa dallo strumento di riferimento
+(che conta le voci degli object store), quindi è un tipo nostro, non confrontabile uno-a-uno con "IndexedDB Storage".
+
+**Sync Data (LevelDB + protobuf)** -> Chrome/Edge **Sync Data** (lo strumento di riferimento). I numeri di campo dei protobuf di sync
+variano tra versioni: non li interpretiamo; da ogni record estraiamo l'URL principale e le stringhe leggibili.
+Un hit per record VIVO, tenendo per ogni chiave solo l'ultima versione (seq più alto).
+
+**Sessioni (SNSS)** -> Chrome/Edge **Sessioni** (`Nostri`). File `Session_*`/`Tabs_*`: si decodificano i comandi
+`UpdateTabNavigation` (tab id, indice, URL, titolo). Lo strumento di riferimento li divide in Current/Last Tabs/Session; noi un solo tipo.
+
+Differenze dallo strumento di riferimento (caso di prova):
+- **Cache Records**: Chrome 12314 vs 12222 (+92), Edge 2591 vs 2588 (+3). Includiamo in "Cache Records" tutte le
+  cartelle di cache blockfile (Cache_Data, Code Cache, GPUCache, Dawn*, Service Worker/CacheStorage); lo strumento di riferimento tiene
+  "GPU Cache Records" (2) come tipo separato e non conta i Code Cache allo stesso modo. Differenza piccola e spiegata.
+- **Local Storage**: 611 (Chrome) e 655 (Edge): identici allo strumento di riferimento.
+- **Sync Data**: Lo strumento di riferimento deduplica per entità sincronizzata (Chrome 463). Noi deduplichiamo per chiave LevelDB viva;
+  su più file `.log`/`.ldb` non sempre si uniscono le versioni superate, quindi il conteggio può superare quello dello strumento di riferimento (documentato). I record cancellati o superati non vengono emessi.
+- **IndexedDB, Sessioni**: tipi/granularità nostri (vedi sopra); lo strumento di riferimento ha tipi analoghi ma con conteggi non
+  direttamente confrontabili. SNSS è decodificato solo per `UpdateTabNavigation`: copre meno comandi dello strumento di riferimento.
+- Il corpo in cache non viene decompresso (brotli/zstd) né salvato: se ne riporta solo l'hash del corpo grezzo.
+
+## webcache (IE / Edge legacy)
+
+`WebCacheV01.dat` (database ESE di Internet Explorer / Edge Legacy): cronologia, contenuti, aperture `file:///`.
+Su questo caso dello strumento di riferimento non ha alcun record di *parsing* di WebCache (solo frammenti di carving: 21 Content, 39
+Daily/Weekly, 27 Main History), segno che il file non c'è o non è interpretabile sul volume; vedi `esiti/browser.md`.
+
+## Interrogazioni utili
+
+```
+# tutte le fonti web di un host
+uv run S/cerca.py --caso CASO sql "SELECT artefatto, campi FROM v_hit WHERE campi LIKE '%esempio.org%' LIMIT 100"
+# verifica di un hit sull'evidenza
+uv run S/cerca.py --caso CASO hit 12345
+```

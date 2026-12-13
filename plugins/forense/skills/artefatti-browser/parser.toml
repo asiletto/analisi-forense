@@ -1,0 +1,83 @@
+# Registro dei parser della skill artefatti-browser (browser Chromium: Chrome ed Edge, più Edge/IE legacy).
+#
+# L'orchestratore (elabora-disco-windows) e `estrai-sistema` leggono questo file.
+# Per i campi di ogni voce e le regole complete: lib/CONTRATTO-PARSER.md.
+#
+# I database SQLite dei profili, Login Data e WebCacheV01.dat sono ammessi all'estrazione
+# (sono database, non eseguibili): si dichiarano in `ingresso`. Cache, Local/Session Storage,
+# IndexedDB, sessioni SNSS e Sync Data contengono contenuti di pagine, quindi si leggono IN
+# FLUSSO (flusso-browser, flusso = true): non si copiano su disco.
+#
+# Local State, Preferences, Secure Preferences, Bookmarks (JSON) e le master key DPAPI NON
+# sono di un tipo ammesso da immagine.classifica, quindi non vengono estratti: credenziali-browser
+# e flusso-browser li leggono in flusso dall'immagine. Vedi references/browser.md.
+
+[[parser]]
+nome = "sqlite-browser"
+script = "scripts/sqlite_browser.py"
+descrizione = "Database SQLite dei profili Chrome/Edge: cronologia, visite, download, ricerche, cookie, compilazione automatica, favicon, Top Sites, Shortcuts, Network Action Predictor"
+ingresso = [
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor}{,-wal}",
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/Network/Cookies{,-wal}",
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/Cookies{,-wal}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/{History,Web Data,Favicons,Top Sites,Shortcuts,Network Action Predictor}{,-wal}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Network/Cookies{,-wal}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Cookies{,-wal}",
+]
+tipi = [
+  "Chrome Web History", "Chrome Web Visits", "Chrome Downloads", "Chrome Keyword Search Terms",
+  "Chrome Cookies", "Chrome Autofill", "Chrome Autofill Profiles", "Chrome FavIcons", "Chrome Top Sites",
+  "Chrome Shortcuts", "Chrome Network Action Predictor",
+  "Edge Web History", "Edge Web Visits", "Edge Downloads", "Edge Keyword Search Terms",
+  "Edge Cookies", "Edge Autofill", "Edge Autofill Profiles", "Edge FavIcons", "Edge Top Sites",
+  "Edge Shortcuts", "Edge Network Action Predictor",
+]
+
+[[parser]]
+nome = "credenziali-browser"
+script = "scripts/credenziali_browser.py"
+descrizione = "Password salvate in Chrome/Edge (Login Data, Login Data For Account) con decifratura della catena DPAPI quando il segreto dell'utente è disponibile; v20/App-Bound dichiarata non decifrabile offline"
+ingresso = [
+  "Users/*/AppData/Local/Google/Chrome/User Data/*/Login Data{, For Account}",
+  "Users/*/AppData/Local/Microsoft/Edge/User Data/*/Login Data{, For Account}",
+]
+ausiliari = [
+  "Windows/System32/config/SAM",
+  "Windows/System32/config/SYSTEM{,.LOG1,.LOG2}",
+  "Windows/System32/config/SECURITY{,.LOG1,.LOG2}",
+]
+tipi = ["Chrome Logins", "Edge Logins", "Passwords and Tokens"]
+
+# `flusso = true`: nessun file d'ingresso. Sceglie nella tabella `sorgente` i file degli artefatti browser che
+# contengono contenuti di pagine (cache Simple Cache, LevelDB di Local/Session Storage, IndexedDB e Sync Data,
+# sessioni SNSS) e li legge con icat in memoria: non si copiano su disco. L'orchestratore lo lancia con --caso e
+# --partizione, a passate da `--minuti-flusso` minuti con --riprendi, finche' il riepilogo dice completo = true.
+# A mano:  uv run skills/artefatti-browser/scripts/flusso_browser.py --caso CASO [--partizione P3] [--minuti 9 --riprendi]
+[[parser]]
+nome = "flusso-browser"
+script = "scripts/flusso_browser.py"
+descrizione = "Cache (Simple Cache), Local/Session Storage e IndexedDB (LevelDB), Sync Data (LevelDB) e sessioni (SNSS) di Chrome/Edge: URL, intestazioni HTTP, origini, chiavi/valori, hash del corpo; in flusso dall'immagine, nessun contenuto su disco"
+ingresso = []
+flusso = true
+tipi = [
+  "Chrome Cache Records", "Chrome Local Storage", "Chrome Session Storage", "Chrome IndexedDB",
+  "Chrome Sync Data", "Chrome Sessioni",
+  "Edge Cache Records", "Edge Local Storage", "Edge Session Storage", "Edge IndexedDB",
+  "Edge Sync Data", "Edge Sessioni",
+]
+
+# WebCacheV01.dat (database ESE di Internet Explorer / Edge Legacy): e' un database, ammesso all'estrazione
+# come SRUDB.dat. Letto in sola lettura senza applicare i log di recupero (stato dichiarato in un avviso).
+[[parser]]
+nome = "webcache"
+script = "scripts/webcache.py"
+descrizione = "WebCacheV01.dat (ESE) di Internet Explorer / Edge Legacy: cronologia (History, MSHist) e contenuti della cache"
+ingresso = [
+  "Users/*/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat",
+]
+tipi = [
+  "Edge/Internet Explorer 10-11 Main History",
+  "Edge/Internet Explorer 10-11 Daily/Weekly History",
+  "Edge/Internet Explorer 10-11 Content",
+]
+

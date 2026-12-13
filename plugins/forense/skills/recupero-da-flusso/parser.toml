@@ -1,0 +1,31 @@
+# Registro dei parser della skill recupero-da-flusso (carving per firma da byte grezzi).
+#
+# L'orchestratore (elabora-disco-windows) legge questo file e scopre il parser come gli altri.
+# Per i campi di ogni voce e le regole complete: lib/CONTRATTO-PARSER.md.
+#
+# `flusso = true`: nessun file d'ingresso da `estratti/`. Il parser legge direttamente dall'immagine,
+# IN FLUSSO e in memoria (mai su disco), i flussi di byte grezzi dove lo strumento di riferimento fa carving con hit_type = 1:
+#   - lo spazio NON allocato del volume (The Sleuth Kit `blkls`);
+#   - i file di memoria pagefile.sys, swapfile.sys, hiberfil.sys (`icat`);
+#   - lo slack dei file (`blkls -s`).
+# Cerca gli header/footer dei formati carvabili, calcola gli hash leggendo i byte in memoria e salva solo
+# tipo, offset, lunghezza, hash e dimensioni: i byte recuperati non vengono MAI scritti su disco (regola di
+# sicurezza di CONTRATTO-PARSER.md § 3). L'orchestratore lo lancia con --caso e --partizione, a passate da
+# `--minuti-flusso` minuti con --riprendi, finché il riepilogo dice completo = true. Non gira sulle copie shadow.
+# A mano:  uv run skills/recupero-da-flusso/scripts/recupero_flusso.py --caso CASO [--partizione P3] [--minuti 9 --riprendi]
+
+[[parser]]
+nome = "recupero-da-flusso"
+script = "scripts/recupero_flusso.py"
+descrizione = "Carving per firma (header/footer) dallo spazio non allocato, dal pagefile/swapfile/hiberfil e dallo slack: immagini (JPEG/PNG/GIF/BMP/WEBP), video (MP4/AVI), audio (WAV), archivi (ZIP/7z), documenti (PDF/RTF), Photoshop (PSD); in flusso dall'immagine, nessun byte recuperato su disco"
+ingresso = []
+flusso = true
+tipi = [
+  "Pictures",
+  "Videos",
+  "Carved Audio",
+  "Photoshop Files",
+  "Carved Archives (content not searched)",
+  "PDF Documents",
+  "RTF Documents",
+]

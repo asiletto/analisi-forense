@@ -1,0 +1,22 @@
+# Registro dei parser della skill archivi (apertura degli archivi del volume e registrazione dei membri).
+#
+# L'orchestratore (elabora-disco-windows) legge questo file e scopre il parser come gli altri.
+# Per i campi di ogni voce e le regole complete: lib/CONTRATTO-PARSER.md.
+#
+# `flusso = true`: nessun file d'ingresso da `estratti/`. Il parser legge gli archivi direttamente
+# dall'immagine, IN FLUSSO e in memoria (mai su disco), li apre con la libreria standard
+# (zipfile/tarfile/gzip) e registra ogni file contenuto nella tabella `sorgente` come
+# `tipo='membro_archivio'`, con un percorso logico che attraversa il contenitore. Così i parser a
+# valle in flusso (documenti, media, cifrati) trovano e analizzano anche i file DENTRO gli archivi,
+# come fa lo strumento di riferimento. Questo parser deve girare PRIMA di quelli a valle: i loro registri hanno
+# `dopo = ["archivi"]`. Non gira sulle copie shadow. Protezioni anti zip-bomb e neutralizzazione dei
+# nomi `..`: vedi lib/archivio.py e references/archivi.md.
+# A mano:  uv run skills/archivi/scripts/archivi.py --caso CASO [--partizione P3] [--tutto-il-volume --minuti 9 --riprendi]
+
+[[parser]]
+nome = "archivi"
+script = "scripts/archivi.py"
+descrizione = "Apre gli archivi del volume (ZIP, TAR, GZIP; anche annidati) in memoria e registra i membri come sorgenti, con percorso logico, dimensione e hash, perché i parser a valle li analizzino; in flusso, nessun contenuto su disco"
+ingresso = []
+flusso = true
+tipi = ["Archivi"]
