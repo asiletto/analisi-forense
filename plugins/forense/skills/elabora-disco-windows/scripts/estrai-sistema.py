@@ -130,8 +130,6 @@ def main() -> int:
             if vecchio and (caso.cartella / vecchio["percorso_locale"]).is_file() and \
                     (caso.cartella / vecchio["percorso_locale"]).stat().st_size == vecchio["dimensione"]:
                 conteggi["gia_presenti"] += 1
-            elif c["sorgente_id"] in rifiutati_prima and not args.modello:
-                conteggi["gia_rifiutati"] += 1                 # già rifiutato in un lancio precedente: l'avviso c'è già
             elif (c["dimensione"] or 0) > args.dimensione_max:
                 conteggi["troppo_grandi"] += 1
                 es.avviso(f"non estratto: {c['dimensione']} byte oltre il limite --dimensione-max", sorgente_id=c["sorgente_id"])
@@ -149,6 +147,9 @@ def main() -> int:
                     n, b = per_categoria.setdefault(r["categoria"], [0, 0])
                     per_categoria[r["categoria"]] = [n + 1, b + r["dimensione"]]
                     registro.write(f"ok\t{r['categoria']}\t{r['dimensione']}\t{r['sha256']}\t{c['voce_mft']}\t{c['percorso']}\n")
+                elif esito == "rifiutato" and c["sorgente_id"] in rifiutati_prima:
+                    # riprovato (una versione nuova del plugin può ammetterlo) e rifiutato di nuovo: l'avviso c'è già
+                    conteggi["gia_rifiutati"] += 1
                 elif esito == "rifiutato":
                     conteggi["rifiutati"] += 1
                     es.avviso(f"rifiutato, leggere in flusso: {dato}", sorgente_id=c["sorgente_id"])

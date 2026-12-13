@@ -326,6 +326,10 @@ def main() -> int:
             nome_vss = f"{sigla}-VSS{r['numero']}"
             if (caso.cartella_estratti / nome_vss).is_dir():
                 ambiti.append((nome_vss, caso.cartella_estratti / nome_vss, r["numero"]))
+        # quando ogni file è stato estratto: un parser già fatto riparte se un suo ingresso è arrivato dopo
+        # (per esempio un tipo di file ammesso da una versione nuova del plugin)
+        estratto_in = {r[0].lower(): r[1] for r in caso.db.execute(
+            "SELECT percorso_locale, max(esecuzione_id) FROM estratto GROUP BY percorso_locale COLLATE NOCASE")}
         for ambito, radice_ambito, numero_copia in ambiti:
             senza_ingresso = 0
             for v in voci:
@@ -359,10 +363,13 @@ def main() -> int:
                 precedente = caso.gia_fatta("parser", nome, ambito)
                 rifai = bool({nome, "parser", "tutto"} & set(args.rifai))
                 cambiato = precedente is not None and caso.leggi(chiave) not in (None, impronta_script)
-                if precedente is not None and not rifai and not cambiato:
+                nuovi = precedente is not None and any(
+                    estratto_in.get((caso.relativo(i) or "").lower(), 0) > precedente["esecuzione_id"] for i in ingressi)
+                if precedente is not None and not rifai and not cambiato and not nuovi:
                     nota("parser", etichetta, "già fatta", precedente["durata_s"] or 0, precedente["n_hit"], precedente["n_errori"])
                     continue
-                motivo = "richiesto con --rifai" if rifai and precedente is not None else ("script cambiato" if cambiato else "")
+                motivo = ("richiesto con --rifai" if rifai and precedente is not None else
+                          "script cambiato" if cambiato else "nuovi file d'ingresso" if nuovi else "")
                 if args.elenca:
                     nota("parser", etichetta, "da fare", dettaglio=f"{len(ingressi)} file d'ingresso" + (f"; {motivo}" if motivo else ""))
                     continue

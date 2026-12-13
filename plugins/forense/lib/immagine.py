@@ -268,6 +268,10 @@ _LINUX_TESTO = tuple(modello_a_regex(m) for m in (
     "home/*/.zshrc", "home/*/.zprofile", "home/*/.zlogin", "home/*/.selected_editor", "home/*/.gitconfig",
     "home/*/.ssh/authorized_keys", "home/*/.ssh/authorized_keys2", "home/*/.ssh/known_hosts", "home/*/.ssh/config",
     "home/*/.config/autostart/*.desktop",
+    # avvio automatico per tutti gli utenti e di root, unità systemd dell'utente (testo, mai script)
+    "root/.config/autostart/*.desktop", "etc/xdg/autostart/*.desktop",
+    "home/*/.config/systemd/user/**", "root/.config/systemd/user/**",
+    "etc/debian_version",
     "home/*/.local/share/recently-used.xbel", "home/*/.local/share/Trash/info/*.trashinfo",
     "root/.local/share/recently-used.xbel", "root/.local/share/Trash/info/*.trashinfo",
     "root/.bash_history", "root/.zsh_history", "root/.sh_history", "root/.python_history", "root/.mysql_history",

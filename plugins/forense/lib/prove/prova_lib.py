@@ -576,6 +576,13 @@ class ProvaImmagine(unittest.TestCase):
         self.assertEqual(c("home/mario/.bash_history", b"ls -la\nsudo su\n"), "testo")
         self.assertEqual(c("home/mario/.ssh/authorized_keys", b"ssh-ed25519 AAAA mario@pc\n"), "testo")
         self.assertEqual(c("root/.bash_history", b"id\n"), "testo")
+        self.assertEqual(c("etc/xdg/autostart/agente.desktop", b"[Desktop Entry]\nExec=/opt/agente\n"), "testo")
+        self.assertEqual(c("root/.config/autostart/x.desktop", b"[Desktop Entry]\nExec=x\n"), "testo")
+        self.assertEqual(c("home/mario/.config/systemd/user/x.service", b"[Service]\nExecStart=/tmp/x\n"), "testo")
+        self.assertEqual(c("root/.config/systemd/user/default.target.wants/x.service", b"[Unit]\n"), "testo")
+        self.assertEqual(c("etc/debian_version", b"12.5\n"), "testo")
+        self.assertIsNone(c("etc/xdg/autostart/x.desktop", b"\x7fELF\x02\x01"))        # un ELF travestito resta fuori
+        self.assertIsNone(c("home/mario/.config/systemd/user/x.sh", b"#!/bin/sh\nrm -rf /\n"))
         self.assertEqual(c("var/log/auth.log", b"Jan  1 00:00:00 pc sshd[1]: x\n"), "testo")
         self.assertEqual(c("var/spool/cron/crontabs/mario", b"* * * * * /bin/x\n"), "testo")
         # ammessi: log binari utmp e journal (per percorso / firma)

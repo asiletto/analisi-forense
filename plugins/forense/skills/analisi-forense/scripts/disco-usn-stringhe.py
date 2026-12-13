@@ -82,7 +82,7 @@ def main():
             open(a.stringhe_txt, 'w', encoding='utf-8', errors='replace') as st:
         while True:
             b = r.read(BLOCCO)
-            if not b:
+            if not b and not prev:
                 break
             buf = prev + b
             base = off - len(prev)

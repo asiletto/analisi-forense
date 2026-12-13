@@ -2,7 +2,7 @@
 
 Skill per [Claude Code](https://claude.com/claude-code) per l'analisi forense digitale con strumenti liberi, in italiano.
 
-Il repository è un *marketplace* di plugin con un plugin solo, **`forense`**. Il plugin insegna a Claude a elaborare l'immagine di un disco **Windows o Linux** come farebbe uno strumento commerciale — il riferimento è **Lo strumento di riferimento** — usando **The Sleuth Kit** e script **Python**: costruisce un database SQLite del caso con il file system, gli artefatti e la timeline, e offre i comandi per interrogarlo e per collaudarlo contro un caso dello strumento di riferimento reale.
+Il repository è un *marketplace* di plugin con un plugin solo, **`forense`**. Il plugin insegna a Claude a elaborare l'immagine di un disco **Windows o Linux** come farebbe uno strumento commerciale usando **The Sleuth Kit** e script **Python**: costruisce un database SQLite del caso con il file system, gli artefatti e la timeline, e offre i comandi per interrogarlo e per collaudarlo contro un caso dello strumento di riferimento reale.
 
 > **Strumento di studio.** Nasce per imparare e per le esercitazioni (CTF, gare DFIR). Non è certificato, non è completo e può sbagliare. Ogni fatto che finisce in una relazione va riverificato sull'evidenza, con un secondo strumento quando conta. Chi lo usa su un caso reale ne risponde.
 
