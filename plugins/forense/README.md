@@ -107,7 +107,7 @@ plugins/forense/
 | Parser (22: Prefetch, registro, eventi, LNK e jump list, attività pianificate, Shellbags, USN, `$LogFile`, SRUM, Amcache, Cestino, setupapi, documenti, media, cifrati...) | fatti; collaudati contro lo strumento di riferimento su un solo caso (un portatile Windows 11), differenze nelle schede di `artefatti-windows`; i tipi non presenti in quel disco sono provati solo con dati sintetici |
 | Copie shadow | aperte come volumi: enumerate e, per i soli file diversi dal vivo, estratte e passate ai parser (hit `recuperato`) |
 | Deduplica, indice di ricerca, timeline | fatti |
-| Disco Linux ext2/3/4 (10 parser Linux) | fatto; provato su un disco Debian 12 e su una partizione Kali; recupero dei cancellati ext3/4 verificato su immagini sintetiche (SHA-256 identici) |
+| Disco Linux ext2/3/4 (10 parser Linux) | fatto; provato su un disco Debian 12, su una partizione Kali e sul disco da 80 GB di un server cloud Ubuntu (circa 500 000 file, 5,8 milioni di hit, 43 minuti, nessuna fase fallita); recupero dei cancellati ext3/4 verificato su immagini sintetiche (SHA-256 identici) |
 | Telefono Android (5 parser) | fatto; provato su un'acquisizione Android 13 parziale (messaggi, chiamate, contatti, Wi-Fi, Bluetooth, Chrome/Edge); app, account e dispositivo solo su dati sintetici |
 | Browser Chromium, Firefox e Tor Browser, carving, archivi annidati | fatti; Firefox provato su due profili reali (Linux e Tor Browser su Windows) |
 | Contenitori | E01, raw, VMDK, VHD, VHDX letti direttamente; QCOW2, VDI, LUKS, BitLocker e LVM2 riconosciuti dalla firma e preparati in raw da `prepara-immagine.py` (librerie libyal; LUKS2 con un lettore Python, SHA-256 identico a cryptsetup; VDI con `qemu-img`); provato su immagini di prova pubbliche |

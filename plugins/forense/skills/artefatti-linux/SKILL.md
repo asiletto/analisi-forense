@@ -20,7 +20,7 @@ I **nomi dei tipi seguono la nomenclatura consolidata del settore forense** dove
 
 ## Parser disponibili
 
-Tutti pronti, con prova sintetica e collaudo su un disco reale (Debian 12).
+Tutti pronti, con prova sintetica e collaudo su dischi reali (Debian 12, una partizione Kali, un server cloud Ubuntu da 80 GB).
 
 | Parser | Tipi prodotti (nome consolidato dove esiste) | Fonte in Linux |
 |---|---|---|
