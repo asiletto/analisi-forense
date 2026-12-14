@@ -1,6 +1,6 @@
 {
   "name": "forense",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Analisi forense digitale con strumenti liberi: elabora l'immagine di un disco Windows, Linux o macOS, di un telefono Android e i dump di RAM in un database SQLite del caso (file system, artefatti, memoria, timeline) e lo interroga. In italiano.",
   "author": {
     "name": "Alessandro Siletto"

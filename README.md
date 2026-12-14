@@ -168,11 +168,12 @@ Poi, in una conversazione: «elabora questo disco Windows: `/percorso/immagine.E
 ```sh
 uv run plugins/forense/lib/prove/prova_lib.py                                  # prove della libreria (dati sintetici)
 uv run plugins/forense/skills/artefatti-windows/prove/prova_prefetch.py        # prova di un singolo parser
+strumenti/copertura.sh                                                         # tutte le prove, con la copertura (-m: righe scoperte)
 claude plugin validate ./plugins/forense
 claude plugin validate --strict .
 ```
 
-Ogni script Python ha la sua prova in `prove/prova_<nome>.py`, con soli dati sintetici: si lancia con `uv run <prova>` (che risolve da sé le dipendenze PEP 723, comprese `regipy` e `libesedb-python`) e stampa l'esito. Le prove (85) coprono il **98,5%** delle righe di `skills/` e `lib/` (misura del 14/12/2026 con `coverage` anche sui sottoprocessi `uv run`, tramite `COVERAGE_PROCESS_START` e un `sitecustomize` nel `PYTHONPATH`); le poche righe scoperte sono soprattutto rami difensivi non raggiungibili con dati validi, il resto sta in `lib/dpapi.py` (90,6%). Per scrivere un parser: [plugins/forense/lib/CONTRATTO-PARSER.md](plugins/forense/lib/CONTRATTO-PARSER.md).
+Ogni script Python ha la sua prova in `prove/prova_<nome>.py`, con soli dati sintetici: si lancia con `uv run <prova>` (che risolve da sé le dipendenze PEP 723, comprese `regipy` e `libesedb-python`) e stampa l'esito. Le prove (86) coprono il **98,8%** delle righe di `skills/` e `lib/` (misura del 14/12/2026 con `strumenti/copertura.sh`, che misura anche i sottoprocessi `uv run` lanciati dalle prove); le poche righe scoperte sono rami difensivi non raggiungibili con dati validi. Per scrivere un parser: [plugins/forense/lib/CONTRATTO-PARSER.md](plugins/forense/lib/CONTRATTO-PARSER.md).
 
 Nel repository non devono entrare dati di casi reali: né evidenze, né file estratti, né nomi, indirizzi o hash presi da un caso. Le prove usano dati inventati.
 

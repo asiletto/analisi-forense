@@ -268,7 +268,7 @@ class ProvaPstatIstantanee(unittest.TestCase):
         with mock.patch.object(immagine, "_esegui", return_value=FSSTAT) as e:
             r = img.istantanee_apfs(immagine.SettoreApfs(40, 280, 12))
         self.assertEqual(len(r), 4)
-        self.assertEqual(e.call_args[0][0][:8], ["fsstat", "-o", "40", "-P", "apfs", "-B", "280", __file__])
+        self.assertEqual(e.call_args[0][0][:8], ["fsstat", "-o", "40", "-P", "apfs", "-B", "280", str(img.percorso)])
 
 
 class FakeProc:
