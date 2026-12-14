@@ -173,7 +173,7 @@ claude plugin validate ./plugins/forense
 claude plugin validate --strict .
 ```
 
-Ogni script Python ha la sua prova in `prove/prova_<nome>.py`, con soli dati sintetici: si lancia con `uv run <prova>` (che risolve da sé le dipendenze PEP 723, comprese `regipy` e `libesedb-python`) e stampa l'esito. Le prove (86) coprono il **98,8%** delle righe di `skills/` e `lib/` (misura del 14/12/2026 con `strumenti/copertura.sh`, che misura anche i sottoprocessi `uv run` lanciati dalle prove); le poche righe scoperte sono rami difensivi non raggiungibili con dati validi. Per scrivere un parser: [plugins/forense/lib/CONTRATTO-PARSER.md](plugins/forense/lib/CONTRATTO-PARSER.md).
+Ogni script Python ha la sua prova in `prove/prova_<nome>.py`, con soli dati sintetici: si lancia con `uv run <prova>` (che risolve da sé le dipendenze PEP 723, comprese `regipy` e `libesedb-python`) e stampa l'esito. Le prove (86) coprono il **98,9%** delle righe di `skills/` e `lib/` (misura del 14/12/2026 con `strumenti/copertura.sh`, che misura anche i sottoprocessi `uv run` lanciati dalle prove); le poche righe scoperte sono rami difensivi non raggiungibili con dati validi. Per scrivere un parser: [plugins/forense/lib/CONTRATTO-PARSER.md](plugins/forense/lib/CONTRATTO-PARSER.md).
 
 Nel repository non devono entrare dati di casi reali: né evidenze, né file estratti, né nomi, indirizzi o hash presi da un caso. Le prove usano dati inventati.
 

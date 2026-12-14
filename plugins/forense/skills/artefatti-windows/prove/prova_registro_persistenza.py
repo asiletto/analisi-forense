@@ -231,6 +231,51 @@ class ProvaFunzioniPure(unittest.TestCase):
         self.assertTrue(rp.valore_testo(b"\xaa" * 100).endswith("…"))            # binario lungo troncato
         self.assertIn("Name: x", rp.righe({"Name": "x", "Bin": b"\x00", "Type": None}))
 
+    def test_chiavi_mancanti_o_vuote(self):
+        """Hive parziali (copie shadow, hive di un sistema appena installato, Windows vecchi): una chiave
+        assente o un valore vuoto non producono voci e non sono un errore."""
+        cs = "ControlSet001"
+        vuoto = _HiveFinto({})
+        self.assertEqual(list(rp.shim_cache(vuoto, cs)), [])
+        # Windows XP/2003: la cache sta sotto AppCompatibility; qui senza il valore binario
+        xp = _HiveFinto({rf"{cs}\Control\Session Manager\AppCompatibility": {"AppCompatCache": "non binario"}})
+        self.assertEqual(list(rp.shim_cache(xp, cs)), [])
+        dati = appcompat_win10([(r"C:\a\b.exe", FT_2020)])
+        xp_ok = _HiveFinto({rf"{cs}\Control\Session Manager\AppCompatibility": {"AppCompatCache": dati}})
+        self.assertEqual([v["File Path"] for v, _ in rp.shim_cache(xp_ok, cs)], [r"C:\a\b.exe"])
+
+        a = rp.Avvio("SOFTWARE", vuoto, None)
+        self.assertEqual(list(a.server("{AAAAAAAA-0000-0000-0000-000000000001}")), [])    # niente SOFTWARE
+        self.assertEqual(list(a.appinit(r"Microsoft\Windows NT\CurrentVersion\Windows")), [])
+        self.assertEqual(list(a.boot_execute(cs)), [])
+        self.assertEqual(list(rp.Avvio("SOFTWARE", vuoto, vuoto).winlogon()), [])
+        wl = _HiveFinto({r"Microsoft\Windows NT\CurrentVersion\Winlogon": {"Userinit": "", "Shell": "explorer.exe"}})
+        voci = [v for v, _ in rp.Avvio("SOFTWARE", wl, wl).winlogon()]
+        self.assertEqual([(v["Type"], v["File Path"]) for v in voci], [("Winlogon Shell", "explorer.exe")])
+        ai = _HiveFinto({r"Microsoft\Windows NT\CurrentVersion\Windows": {"AppInit_DLLs": ""}})
+        self.assertEqual(list(rp.Avvio("SOFTWARE", ai, ai).appinit(r"Microsoft\Windows NT\CurrentVersion\Windows")), [])
+
+
+class _ChiaveFinta:
+    def __init__(self, percorso):
+        self.name = percorso.rsplit("\\", 1)[-1]
+
+
+class _HiveFinto:
+    """L'interfaccia di registro.Hive usata dai raccoglitori: chiave, valori, sottochiavi."""
+
+    def __init__(self, chiavi: dict[str, dict]):
+        self._c = chiavi
+
+    def chiave(self, percorso):
+        return _ChiaveFinta(percorso) if percorso in self._c else None
+
+    def valori(self, k):
+        return next(v for p, v in self._c.items() if p.rsplit("\\", 1)[-1] == k.name)
+
+    def sottochiavi(self, base):
+        return []
+
 
 class ProvaParser(unittest.TestCase):
     @classmethod

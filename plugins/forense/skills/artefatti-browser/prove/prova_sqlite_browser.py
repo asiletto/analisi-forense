@@ -278,6 +278,9 @@ def prova_cookie_v20_in_processo(td: Path) -> None:
     cookies = _cookies_db(ud / "Default" / "Network" / "Cookies", [
         ("v10", "", S.cifra_v10(aes_key, "valore-v10")),
         ("v20", "", S.cifra_cookie_v20(browser_key, "valore-v20")),
+        # chiave presente ma valore cifrato con un'altra chiave (profilo diverso o valore alterato)
+        ("v10-altra", "", S.cifra_v10(os.urandom(32), "x")),
+        ("v20-altra", "", S.cifra_cookie_v20(os.urandom(32), "x")),
     ])
 
     caso_dir = td / "caso_v20"
@@ -289,7 +292,7 @@ def prova_cookie_v20_in_processo(td: Path) -> None:
     dpapi._estratto = _estratto_finto
     sys.modules["registro"] = _registro_fittizio(stub_system(), stub_security(bootkey, machinekey, userkey))
     try:
-        sb.elabora(caso, es, [cookies], argparse.Namespace(password=PASSWORD, hash_nt=None,
+        sb.elabora(caso, es, [cookies], argparse.Namespace(password=PASSWORD, hash_nt="00" * 16,
                                                           sid=S.SID_PROVA, rid=1000, copia_shadow=None))
     finally:
         sys.modules.pop("registro", None)
@@ -299,6 +302,9 @@ def prova_cookie_v20_in_processo(td: Path) -> None:
     v20 = cookie["v20"]
     assert v20["Value"] == "valore-v20", v20          # i 32 byte di hash del dominio sono tolti
     assert v20["Stato decifratura"] == "decifrata (v20/App-Bound)", v20
+    for nome, stato in (("v10-altra", "chiave v10 presente ma decifratura fallita"),
+                        ("v20-altra", "chiave v20 presente ma decifratura del valore fallita")):
+        assert not cookie[nome].get("Value") and cookie[nome]["Stato decifratura"] == stato, cookie[nome]
     assert "decifrati: 2" in (es.nota or ""), es.nota
     n_sens = caso.db.execute("SELECT count(*) FROM etichetta WHERE etichetta='sensibile'").fetchone()[0]
     assert n_sens == 2, n_sens

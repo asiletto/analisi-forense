@@ -205,6 +205,159 @@ class ProvaOle(unittest.TestCase):
         return bytes(d)
 
 
+# --------------------------------------------------------------------------- contenitori OLE fedeli al formato
+
+LIBERO, FINE, SETT_FAT, SETT_DIFAT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFC
+
+
+def cfb_fedele(flussi: dict[str, bytes], ss: int = 512, vuoti_prima: int = 0) -> bytes:
+    """Un contenitore OLE costruito come lo scrive Office (MS-CFB), a differenza di sintetici._ole:
+    dimensioni esatte nella directory, flussi sotto i 4096 byte nel mini-flusso (settori da 64 byte,
+    con la propria MiniFAT), settori da 512 (v3) o 4096 (v4), e la catena DIFAT quando le FAT sono
+    più di 109. `vuoti_prima` inserisce settori liberi prima dei flussi grandi, così che le loro
+    voci FAT cadano oltre le prime 109 FAT e vadano lette attraverso la DIFAT."""
+    mss, taglio = 64, 4096
+    settori: list[bytes] = []
+    fat: list[int] = []
+
+    def alloca(dati: bytes) -> int:
+        if not dati:
+            return FINE
+        pezzi = [dati[i:i + ss].ljust(ss, b"\x00") for i in range(0, len(dati), ss)]
+        inizio = len(settori)
+        for k, p in enumerate(pezzi):
+            settori.append(p)
+            fat.append(inizio + k + 1 if k < len(pezzi) - 1 else FINE)
+        return inizio
+
+    # mini-flusso e MiniFAT
+    mini, minifat, inizio_mini = bytearray(), [], {}
+    for nome, d in flussi.items():
+        if len(d) < taglio:
+            n = max(1, -(-len(d) // mss))
+            inizio_mini[nome] = len(minifat)
+            for k in range(n):
+                minifat.append(len(minifat) + 1 if k < n - 1 else FINE)
+            mini += d.ljust(n * mss, b"\x00")
+    pos_mini = alloca(bytes(mini))
+    pos_minifat = alloca(b"".join(struct.pack("<I", x) for x in minifat))
+    n_minifat = -(-len(minifat) * 4 // ss) if minifat else 0
+    for _ in range(vuoti_prima):
+        settori.append(bytes(ss))
+        fat.append(LIBERO)
+    inizio_grandi = {n: alloca(d) for n, d in flussi.items() if len(d) >= taglio}
+
+    def voce(nome, tipo, inizio, dim, destra=LIBERO, figlio=LIBERO):
+        e = bytearray(128)
+        u = nome.encode("utf-16-le")
+        e[:len(u)] = u
+        struct.pack_into("<HBB", e, 64, len(u) + 2, tipo, 1)
+        struct.pack_into("<III", e, 68, LIBERO, destra, figlio)
+        struct.pack_into("<IQ", e, 116, inizio, dim)
+        return bytes(e)
+    nomi = list(flussi)
+    voci = [voce("Root Entry", 5, pos_mini, len(mini), figlio=1 if nomi else LIBERO)]
+    for i, n in enumerate(nomi, 1):
+        inizio = inizio_mini[n] if len(flussi[n]) < taglio else inizio_grandi[n]
+        voci.append(voce(n, 2, inizio, len(flussi[n]), destra=i + 1 if i < len(nomi) else LIBERO))
+    pos_dir = alloca(b"".join(voci))
+
+    # FAT e DIFAT in coda: quante ne servono per coprire anche se stesse
+    per_fat, per_difat = ss // 4, ss // 4 - 1
+    n_fat = n_difat = 0
+    while True:
+        totale = len(settori) + n_fat + n_difat
+        nf = -(-totale // per_fat)
+        nd = -(-(nf - 109) // per_difat) if nf > 109 else 0
+        if (nf, nd) == (n_fat, n_difat):
+            break
+        n_fat, n_difat = nf, nd
+    pos_fat = list(range(len(settori), len(settori) + n_fat))
+    pos_difat = list(range(len(settori) + n_fat, len(settori) + n_fat + n_difat))
+    fat += [SETT_FAT] * n_fat + [SETT_DIFAT] * n_difat
+    fat += [LIBERO] * (n_fat * per_fat - len(fat))
+    for k in range(n_fat):
+        settori.append(b"".join(struct.pack("<I", x) for x in fat[k * per_fat:(k + 1) * per_fat]))
+    resto = pos_fat[109:]
+    for k in range(n_difat):
+        voci_d = resto[k * per_difat:(k + 1) * per_difat]
+        voci_d += [LIBERO] * (per_difat - len(voci_d))
+        prossimo = pos_difat[k + 1] if k + 1 < n_difat else FINE
+        settori.append(b"".join(struct.pack("<I", x) for x in voci_d + [prossimo]))
+
+    h = bytearray(ss)
+    h[0:8] = flusso.FIRMA_OLE
+    struct.pack_into("<HHHHH", h, 24, 0x3E, 3 if ss == 512 else 4, 0xFFFE, 9 if ss == 512 else 12, 6)
+    struct.pack_into("<I", h, 40, 0 if ss == 512 else -(-len(voci) * 128 // ss))
+    struct.pack_into("<IIIIIIII", h, 44, n_fat, pos_dir, 0, taglio, pos_minifat if minifat else FINE,
+                     n_minifat, pos_difat[0] if pos_difat else FINE, n_difat)
+    testa = pos_fat[:109] + [LIBERO] * (109 - min(109, n_fat))
+    struct.pack_into("<109I", h, 76, *testa)
+    return bytes(h) + b"".join(settori)
+
+
+def _encryption_info_agile() -> bytes:
+    """EncryptionInfo Agile (versione 4.4) di dimensione realistica: sta nel mini-flusso."""
+    xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+           '<encryption xmlns="http://schemas.microsoft.com/office/2006/encryption">'
+           '<keyData saltSize="16" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" '
+           'cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512" saltValue="AAAAAAAAAAAAAAAAAAAAAA=="/>'
+           '</encryption>').encode()
+    return struct.pack("<HHI", 4, 4, 0x40) + xml
+
+
+class ProvaOleFedele(unittest.TestCase):
+    """Mini-flussi, dimensioni esatte, settori da 4096 e DIFAT: i casi dei file Office veri."""
+
+    def test_mini_flussi(self):
+        info = _encryption_info_agile()
+        piccolo = bytes(range(256)) * 2 + b"coda"          # 516 byte: 9 mini-settori concatenati
+        for ss in (512, 4096):
+            with self.subTest(settore=ss):
+                cfb = flusso.Cfb(cfb_fedele({"EncryptionInfo": info, "Piccolo": piccolo,
+                                             "EncryptedPackage": b"\x07" * 9000}, ss=ss))
+                self.assertEqual(cfb.flusso("EncryptionInfo"), info)       # esatto, senza riempimento
+                self.assertEqual(cfb.flusso("Piccolo"), piccolo)
+                self.assertEqual(cfb.flusso("Piccolo", massimo=100), piccolo[:100])
+                self.assertEqual(cfb.flusso("EncryptedPackage"), b"\x07" * 9000)
+                self.assertEqual(flusso.office_cifrato(cfb), "Office OOXML cifrato (Agile, AES ChainingModeCBC)")
+
+    def test_powerpoint_current_user_nel_mini_flusso(self):
+        cu = struct.pack("<II", 20, 0) + struct.pack("<I", 0xF3D1C4DF) + bytes(48)    # 60 byte, come nei .ppt
+        cfb = flusso.Cfb(cfb_fedele({"Current User": cu, "PowerPoint Document": bytes(5000)}))
+        self.assertIn("PowerPoint", flusso.office_cifrato(cfb))
+        chiaro = struct.pack("<II", 20, 0) + struct.pack("<I", 0xE391C05F) + bytes(48)
+        self.assertIsNone(flusso.office_cifrato(flusso.Cfb(cfb_fedele({"Current User": chiaro}))))
+
+    def test_ooxml_senza_dimensione_utile(self):
+        cfb = flusso.Cfb(cfb_fedele({"EncryptionInfo": b"\x04", "EncryptedPackage": bytes(10)}))
+        self.assertEqual(flusso.office_cifrato(cfb), "Office OOXML cifrato")
+
+    def test_difat(self):
+        """Più di 109 FAT (file oltre ~7 MB): le FAT oltre la 109ª si trovano dalla catena DIFAT."""
+        grande = bytes(range(256)) * 40                       # 10240 byte
+        dati = cfb_fedele({"WordDocument": grande, "Piccolo": b"ciao"}, vuoti_prima=14100)
+        self.assertGreater(struct.unpack_from("<I", dati, 0x48)[0], 0)      # ci sono settori DIFAT
+        cfb = flusso.Cfb(dati)
+        self.assertGreater(len(cfb.fat), 109 * 128)
+        self.assertEqual(cfb.flusso("WordDocument"), grande)
+        self.assertEqual(cfb.flusso("Piccolo"), b"ciao")
+
+    def test_file_troncato_e_fat_dichiarate_in_piu(self):
+        dati = bytearray(cfb_fedele({"Piccolo": b"x" * 300, "Grande": b"g" * 8192}))
+        # una FAT in più dichiarata nell'intestazione, con lo slot DIFAT libero: si salta
+        struct.pack_into("<I", dati, 0x2C, struct.unpack_from("<I", dati, 0x2C)[0] + 1)
+        cfb = flusso.Cfb(bytes(dati))
+        self.assertEqual(cfb.flusso("Grande"), b"g" * 8192)
+        # la catena del flusso grande punta oltre la fine del file: si legge ciò che c'è
+        v = next(v for v in cfb.voci if v["nome"] == "Grande")
+        cfb.d = cfb.d[:(v["inizio"] + 1 + 3) * 512]
+        self.assertEqual(cfb.flusso("Grande"), b"g" * 1536)
+        # mini-flusso più corto di quanto dice la MiniFAT
+        cfb._mini_dati = cfb._mini_dati[:128]
+        self.assertEqual(cfb.flusso("Piccolo"), b"x" * 128)
+
+
 # --------------------------------------------------------------------------- principale(): il ciclo completo con lettore finto
 
 def _definisci(caso, args):
